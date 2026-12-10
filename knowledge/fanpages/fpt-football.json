@@ -1,33 +1,124 @@
 {
+  "schema_version": "2.0",
   "id": "fpt-football",
   "name": "Fanpage bóng đá / FPT (mẫu, cần xác nhận tên thật)",
+  "name_verified": false,
+  "status": "sample",
   "timezone": "Asia/Ho_Chi_Minh",
   "topics": [
-    "Bóng đá",
-    "Internet FPT",
-    "Công nghệ"
+    {
+      "code": "football",
+      "label": "Bóng đá"
+    },
+    {
+      "code": "fpt-internet",
+      "label": "Internet FPT"
+    },
+    {
+      "code": "technology",
+      "label": "Công nghệ"
+    }
   ],
-  "audience": null,
-  "tone": "Tiếng Việt, thu hút, tiêu đề vừa phải, không in đậm Markdown",
-  "footer": "lắp wifi FPT liên hệ hotline 0342/582.999",
-  "footer_scope": "football",
-  "brand_colors": [
-    "#F37021",
-    "#FFFFFF"
+  "audience": {
+    "verified": false,
+    "summary": null,
+    "segments": [],
+    "notes": "Chưa xác nhận chân dung khách hàng mục tiêu."
+  },
+  "tone": {
+    "language": "vi",
+    "voice": "Tiếng Việt, thu hút, tiêu đề vừa phải, tự nhiên trên Facebook",
+    "notes": "Không in đậm Markdown (**...**) trong caption."
+  },
+  "formatting_rules": {
+    "forbid_markdown_bold": true,
+    "hashtags_before_footer": true,
+    "max_hashtags": 5,
+    "notes": "Cấm Markdown in đậm; nếu có hashtag phải đặt trước footer."
+  },
+  "cta_rules": {
+    "required_for_topics": [
+      "fpt-internet"
+    ],
+    "verified_contacts": [
+      {
+        "type": "hotline",
+        "value": "0342/582.999",
+        "label": "Hotline tư vấn lắp wifi FPT",
+        "verified": true
+      }
+    ],
+    "guidelines": "Bài bóng đá khuyến khích tương tác tự nhiên; bài Internet FPT có CTA rõ ràng chỉ dùng thông tin liên hệ đã xác nhận."
+  },
+  "footer": {
+    "text": "lắp wifi FPT liên hệ hotline 0342/582.999",
+    "scope": [
+      "football"
+    ],
+    "position": "end",
+    "exact_match": true
+  },
+  "brand_colors": {
+    "primary": "#F37021",
+    "secondary": "#FFFFFF",
+    "accent": null,
+    "palette": [
+      "#F37021",
+      "#FFFFFF"
+    ],
+    "verified": true,
+    "notes": "Giữ nguyên màu cam FPT (#F37021) kết hợp nền/chữ trắng (#FFFFFF); kiểm tra hướng dẫn nhận diện trước khi đăng."
+  },
+  "logo": {
+    "path": null,
+    "rights_verified": false,
+    "usage_policy": "Chưa có file logo và xác nhận quyền sử dụng; không tự ý chèn logo FPT hay logo CLB/giải đấu."
+  },
+  "approved_sources": {
+    "verified": false,
+    "domains": [],
+    "notes": "Chưa cấu hình danh sách nguồn cố định; chỉ dùng nguồn chính thức hoặc báo chí uy tín có URL và thời điểm kiểm chứng rõ ràng."
+  },
+  "suggested_times": {
+    "verified": false,
+    "slots": [
+      "07:00",
+      "11:30",
+      "18:00"
+    ],
+    "notes": "Giờ đăng là đề xuất tham khảo, không phải lịch đăng thực."
+  },
+  "review_rules": {
+    "require_verified_sources_for_news": true,
+    "max_revision_rounds": 1,
+    "allowed_statuses": [
+      "draft",
+      "blocked",
+      "ready_for_review"
+    ],
+    "forbid_unverified_claims": true,
+    "require_asset_rights_check": true
+  },
+  "deduplication_rules": {
+    "check_within_run": true,
+    "check_across_previous_runs": true,
+    "scope": "page",
+    "normalize_whitespace_and_case": true
+  },
+  "prohibited_content": [
+    "Giá cước hoặc khuyến mại chưa xác nhận",
+    "Tốc độ gói cước chưa xác nhận",
+    "Thông tin bóng đá, tỷ số, lịch thi đấu chưa kiểm chứng",
+    "Cam kết dịch vụ chưa được cung cấp",
+    "Logo, ảnh cầu thủ hoặc tài sản thương hiệu chưa được cấp quyền"
   ],
-  "logo_path": null,
-  "approved_sources": [],
-  "prohibited_claims": [
-    "Giá hoặc khuyến mại chưa xác nhận",
-    "Thông tin bóng đá chưa kiểm chứng",
-    "Cam kết dịch vụ chưa được cung cấp"
-  ],
-  "service_area": null,
-  "offers": [],
-  "suggested_times": [
-    "07:00",
-    "11:30",
-    "18:00"
-  ],
-  "notes": "Giờ đăng và màu sắc là đề xuất; kiểm tra hướng dẫn nhận diện và quyền dùng logo trước khi đăng."
+  "service_area": {
+    "verified": false,
+    "areas": []
+  },
+  "offers": {
+    "verified": false,
+    "items": []
+  },
+  "notes": "Hồ sơ mẫu V1. Chỉ hotline 0342/582.999, màu cam FPT (#F37021), quy tắc không Markdown bold và footer bóng đá được xác nhận trong cấu hình; tên thật, địa bàn, giá, tốc độ gói, ưu đãi và quyền dùng logo giữ trạng thái chưa xác nhận."
 }

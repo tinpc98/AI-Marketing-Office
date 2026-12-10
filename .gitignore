@@ -3,4 +3,12 @@ output/*
 .env
 .env.*
 *.token
+*.key
+*.pem
+*.secret
+*cookies*.json
+*credentials*.json
+*.log
 node_modules/
+.DS_Store
+Thumbs.db

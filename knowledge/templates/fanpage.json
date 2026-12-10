@@ -1,18 +1,92 @@
 {
+  "schema_version": "2.0",
   "id": "replace-me",
   "name": "",
+  "name_verified": false,
+  "status": "template",
   "timezone": "Asia/Ho_Chi_Minh",
-  "topics": [],
-  "audience": null,
-  "tone": "",
-  "footer": "",
-  "footer_scope": "all",
-  "brand_colors": [],
-  "logo_path": null,
-  "approved_sources": [],
-  "prohibited_claims": [],
-  "service_area": null,
-  "offers": [],
-  "suggested_times": [],
+  "topics": [
+    {
+      "code": "football",
+      "label": "Bóng đá"
+    }
+  ],
+  "audience": {
+    "verified": false,
+    "summary": null,
+    "segments": [],
+    "notes": "Cần xác nhận đối tượng khách hàng mục tiêu trước khi chạy chiến dịch lớn."
+  },
+  "tone": {
+    "language": "vi",
+    "voice": "",
+    "notes": null
+  },
+  "formatting_rules": {
+    "forbid_markdown_bold": false,
+    "hashtags_before_footer": true,
+    "max_hashtags": 5,
+    "notes": ""
+  },
+  "cta_rules": {
+    "required_for_topics": [],
+    "verified_contacts": [],
+    "guidelines": ""
+  },
+  "footer": {
+    "text": "",
+    "scope": [],
+    "position": "end",
+    "exact_match": true
+  },
+  "brand_colors": {
+    "primary": null,
+    "secondary": null,
+    "accent": null,
+    "palette": [],
+    "verified": false,
+    "notes": ""
+  },
+  "logo": {
+    "path": null,
+    "rights_verified": false,
+    "usage_policy": "Chỉ sử dụng logo khi có file gốc và văn bản xác nhận quyền sử dụng."
+  },
+  "approved_sources": {
+    "verified": false,
+    "domains": [],
+    "notes": ""
+  },
+  "suggested_times": {
+    "verified": false,
+    "slots": [],
+    "notes": "Giờ đăng chỉ là đề xuất tham khảo, không phải lịch đăng thực."
+  },
+  "review_rules": {
+    "require_verified_sources_for_news": true,
+    "max_revision_rounds": 1,
+    "allowed_statuses": [
+      "draft",
+      "blocked",
+      "ready_for_review"
+    ],
+    "forbid_unverified_claims": true,
+    "require_asset_rights_check": true
+  },
+  "deduplication_rules": {
+    "check_within_run": true,
+    "check_across_previous_runs": true,
+    "scope": "page",
+    "normalize_whitespace_and_case": true
+  },
+  "prohibited_content": [],
+  "service_area": {
+    "verified": false,
+    "areas": []
+  },
+  "offers": {
+    "verified": false,
+    "items": []
+  },
   "notes": ""
 }

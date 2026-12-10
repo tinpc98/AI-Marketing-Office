@@ -1,0 +1,20 @@
+{
+  "version": "1.0",
+  "topics": [
+    {
+      "code": "football",
+      "label": "Bóng đá",
+      "description": "Tin tức bóng đá đã kiểm chứng và bài viết tương tác người hâm mộ (evergreen)."
+    },
+    {
+      "code": "fpt-internet",
+      "label": "Internet FPT",
+      "description": "Giới thiệu dịch vụ Internet/Wi-Fi FPT trong phạm vi thông tin đã xác nhận."
+    },
+    {
+      "code": "technology",
+      "label": "Công nghệ",
+      "description": "Kiến thức công nghệ, thiết bị mạng, mẹo sử dụng Wi-Fi và xu hướng số."
+    }
+  ]
+}

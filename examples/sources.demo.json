@@ -1,0 +1,16 @@
+{
+  "run_id": "demo",
+  "generated_at": "2026-12-10T22:00:00+07:00",
+  "sources": [
+    {
+      "id": "src-demo-001",
+      "title": "Nguồn minh họa cấu trúc kiểm chứng",
+      "url": "https://example.com/football-verified-sample",
+      "publisher": "Official League Site",
+      "published_at": "2026-12-10T18:00:00+07:00",
+      "accessed_at": "2026-12-10T22:00:00+07:00",
+      "verified": true,
+      "summary": "Mẫu cấu trúc bản ghi nguồn trong sources.json; chỉ dùng nguồn đã xác minh thực tế khi chạy thật."
+    }
+  ]
+}
