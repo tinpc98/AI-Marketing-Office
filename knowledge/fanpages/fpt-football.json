@@ -1,0 +1,33 @@
+{
+  "id": "fpt-football",
+  "name": "Fanpage bóng đá / FPT (mẫu, cần xác nhận tên thật)",
+  "timezone": "Asia/Ho_Chi_Minh",
+  "topics": [
+    "Bóng đá",
+    "Internet FPT",
+    "Công nghệ"
+  ],
+  "audience": null,
+  "tone": "Tiếng Việt, thu hút, tiêu đề vừa phải, không in đậm Markdown",
+  "footer": "lắp wifi FPT liên hệ hotline 0342/582.999",
+  "footer_scope": "football",
+  "brand_colors": [
+    "#F37021",
+    "#FFFFFF"
+  ],
+  "logo_path": null,
+  "approved_sources": [],
+  "prohibited_claims": [
+    "Giá hoặc khuyến mại chưa xác nhận",
+    "Thông tin bóng đá chưa kiểm chứng",
+    "Cam kết dịch vụ chưa được cung cấp"
+  ],
+  "service_area": null,
+  "offers": [],
+  "suggested_times": [
+    "07:00",
+    "11:30",
+    "18:00"
+  ],
+  "notes": "Giờ đăng và màu sắc là đề xuất; kiểm tra hướng dẫn nhận diện và quyền dùng logo trước khi đăng."
+}

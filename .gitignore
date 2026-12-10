@@ -1,0 +1,6 @@
+output/*
+!output/.gitkeep
+.env
+.env.*
+*.token
+node_modules/
