@@ -1,0 +1,281 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createApp } from '../src/app.js';
+
+const REAL_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+function makeIsolatedWorkspace() {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'aimo-v2-api-'));
+  const workspaceRoot = path.join(tmp, 'workspace');
+  const dataDir = path.join(tmp, 'data');
+
+  fs.mkdirSync(path.join(workspaceRoot, 'knowledge', 'fanpages'), { recursive: true });
+  fs.mkdirSync(path.join(workspaceRoot, 'knowledge', 'templates'), { recursive: true });
+  fs.mkdirSync(path.join(workspaceRoot, '.agents', 'skills'), { recursive: true });
+  fs.mkdirSync(path.join(workspaceRoot, 'output'), { recursive: true });
+
+  // Copy V1 skills, topics, template, sample fanpage, and verified run-20261210-v1 into isolated sandbox
+  fs.cpSync(path.join(REAL_ROOT, '.agents', 'skills'), path.join(workspaceRoot, '.agents', 'skills'), { recursive: true });
+  fs.copyFileSync(path.join(REAL_ROOT, 'knowledge', 'topics.json'), path.join(workspaceRoot, 'knowledge', 'topics.json'));
+  fs.copyFileSync(path.join(REAL_ROOT, 'knowledge', 'templates', 'fanpage.json'), path.join(workspaceRoot, 'knowledge', 'templates', 'fanpage.json'));
+  fs.copyFileSync(path.join(REAL_ROOT, 'knowledge', 'fanpages', 'fpt-football.json'), path.join(workspaceRoot, 'knowledge', 'fanpages', 'fpt-football.json'));
+  fs.cpSync(path.join(REAL_ROOT, 'output', 'run-20261210-v1'), path.join(workspaceRoot, 'output', 'run-20261210-v1'), { recursive: true });
+
+  return { tmp, workspaceRoot, dataDir };
+}
+
+async function startTestServer(sandbox, autoSyncOnStartup = false) {
+  const { app, repository } = await createApp({
+    workspaceRoot: sandbox.workspaceRoot,
+    dataDir: sandbox.dataDir,
+    autoSyncOnStartup
+  });
+  const server = await new Promise((resolve) => {
+    const srv = app.listen(0, '127.0.0.1', () => resolve(srv));
+  });
+  const { port } = server.address();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  return { server, baseUrl, repository };
+}
+
+async function apiJson(baseUrl, pathname, options = {}) {
+  const res = await fetch(`${baseUrl}${pathname}`, {
+    ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(options.headers ?? {})
+    }
+  });
+  const data = await res.json();
+  return { status: res.status, data };
+}
+
+test('BackEnd V2 full integration: fanpages, tasks, V1 sync, idempotency, approval invalidation, calendar, media security & persistence', async () => {
+  const sb = makeIsolatedWorkspace();
+  let srvObj = await startTestServer(sb);
+
+  try {
+    // 1. Health & Team & Settings
+    const health = await apiJson(srvObj.baseUrl, '/api/health');
+    assert.equal(health.status, 200);
+    assert.equal(health.data.facebook_connected, false);
+    assert.equal(health.data.ai_api_enabled, false);
+
+    const team = await apiJson(srvObj.baseUrl, '/api/team');
+    assert.equal(team.status, 200);
+    assert.equal(team.data.staff.length, 7);
+    assert.equal(team.data.staff[0].status_info.code, 'no_tasks');
+
+    // 2. Add & Clone & Edit & Disable Fanpage (isolated multi-fanpage separation)
+    const createdPage = await apiJson(srvObj.baseUrl, '/api/fanpages', {
+      method: 'POST',
+      body: JSON.stringify({
+        id: 'fpt-tech-test',
+        name: 'FPT Tech Test Page',
+        status: 'active',
+        topics: [{ code: 'technology', label: 'Công nghệ' }, { code: 'fpt-internet', label: 'Internet FPT' }],
+        formatting_rules: { forbid_markdown_bold: false, hashtags_before_footer: true, max_hashtags: 3 },
+        footer: { text: 'FPT Tech Hotline 0900/000.000', scope: ['technology'] },
+        brand_colors: { primary: '#0284C7', secondary: '#FFFFFF', verified: true }
+      })
+    });
+    assert.equal(createdPage.status, 201);
+    assert.equal(createdPage.data.fanpage.formatting_rules.forbid_markdown_bold, false);
+
+    const cloned = await apiJson(srvObj.baseUrl, '/api/fanpages/fpt-football/clone', {
+      method: 'POST',
+      body: JSON.stringify({ id: 'fpt-football-north', name: 'FPT Football Miền Bắc' })
+    });
+    assert.equal(cloned.status, 201);
+    assert.equal(cloned.data.fanpage.name_verified, false);
+
+    const disabled = await apiJson(srvObj.baseUrl, '/api/fanpages/fpt-football-north/status', {
+      method: 'PATCH',
+      body: JSON.stringify({ status: 'inactive' })
+    });
+    assert.equal(disabled.status, 200);
+    assert.equal(disabled.data.fanpage.status, 'inactive');
+
+    // 3. Create Marketing Task (multi-page) & Copy Prompt
+    const taskRes = await apiJson(srvObj.baseUrl, '/api/tasks', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: 'Chiến dịch kiểm thử đa fanpage',
+        page_ids: ['fpt-football', 'fpt-tech-test'],
+        goal: 'Tăng tương tác cuối tuần',
+        topics: ['football', 'technology'],
+        post_count: 4,
+        date_from: '2026-12-12',
+        date_to: '2026-12-13',
+        formats: ['caption', 'poster']
+      })
+    });
+    assert.equal(taskRes.status, 201);
+    assert.ok(taskRes.data.task.prompt_text.includes('fpt-football'));
+    assert.ok(taskRes.data.task.prompt_text.includes('fpt-tech-test'));
+    assert.equal(taskRes.data.task.status, 'created');
+
+    const copiedRes = await apiJson(srvObj.baseUrl, `/api/tasks/${taskRes.data.task.task_id}/prompt-copied`, { method: 'POST' });
+    assert.equal(copiedRes.status, 200);
+    assert.equal(copiedRes.data.task.status, 'prompt_copied');
+
+    // 4. Add an INVALID run alongside valid run-20261210-v1 to verify sync rejects invalid schema
+    const badRunDir = path.join(sb.workspaceRoot, 'output', 'run-bad-schema');
+    fs.mkdirSync(badRunDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(badRunDir, 'posts.json'),
+      JSON.stringify([
+        {
+          id: 'bad-01',
+          page_id: 'fpt-football',
+          topic: 'football',
+          content_type: 'news',
+          proposed_at: '2026-02-30T10:00:00+07:00',
+          caption: 'Tin không có nguồn\n\nlắp wifi FPT liên hệ hotline 0342/582.999',
+          source_ids: [],
+          status: 'ready_for_review',
+          blocked_reason: null,
+          visual: { kind: 'none', description: '', asset_path: null },
+          video_script_path: null
+        }
+      ])
+    );
+
+    const sync1 = await apiJson(srvObj.baseUrl, '/api/sync/v1', { method: 'POST' });
+    assert.equal(sync1.status, 200);
+    assert.deepEqual(sync1.data.report.imported_runs, ['run-20261210-v1']);
+    assert.equal(sync1.data.report.rejected_runs.length, 1);
+    assert.equal(sync1.data.report.rejected_runs[0].run_id, 'run-bad-schema');
+    assert.equal(sync1.data.report.posts_added, 3);
+
+    // Re-sync idempotency check (must NOT duplicate records!)
+    const sync2 = await apiJson(srvObj.baseUrl, '/api/sync/v1', { method: 'POST' });
+    assert.equal(sync2.status, 200);
+    assert.equal(sync2.data.report.posts_added, 0);
+    assert.equal(sync2.data.report.posts_unchanged, 3);
+
+    const postsList = await apiJson(srvObj.baseUrl, '/api/posts');
+    assert.equal(postsList.data.posts.length, 3);
+
+    // 5. Team activity reflects 15 real synced events
+    const teamAfterSync = await apiJson(srvObj.baseUrl, '/api/team');
+    assert.equal(teamAfterSync.data.staff[0].status_info.code, 'completed');
+    assert.equal(teamAfterSync.data.staff[0].completed_count, 2);
+
+    // 6. Approve ready_for_review post, then edit caption -> approval MUST be invalidated!
+    const targetUid = encodeURIComponent('run-20261210-v1::post-20261210-02');
+    const approveRes = await apiJson(srvObj.baseUrl, `/api/posts/${targetUid}/approve`, { method: 'POST' });
+    assert.equal(approveRes.status, 200);
+    assert.equal(approveRes.data.post.v2_status, 'approved');
+
+    const editAfterApprove = await apiJson(srvObj.baseUrl, `/api/posts/${targetUid}`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        edited_caption: 'Caption đã chỉnh sửa nhẹ sau khi duyệt!\n\n#BongDa\n\nlắp wifi FPT liên hệ hotline 0342/582.999'
+      })
+    });
+    assert.equal(editAfterApprove.status, 200);
+    assert.equal(editAfterApprove.data.post.v2_status, 'revision_requested');
+    assert.equal(editAfterApprove.data.post.approved_at, null);
+    assert.equal(editAfterApprove.data.post.requires_rereview, true);
+
+    // Approving directly while revision_requested MUST be rejected (must re-review first!)
+    const reApproveBlocked = await apiJson(srvObj.baseUrl, `/api/posts/${targetUid}/approve`, { method: 'POST' });
+    assert.equal(reApproveBlocked.status, 400);
+
+    // Re-review then approve works
+    const markReviewed = await apiJson(srvObj.baseUrl, `/api/posts/${targetUid}/mark-reviewed`, { method: 'POST' });
+    assert.equal(markReviewed.status, 200);
+    assert.equal(markReviewed.data.post.v2_status, 'ready_for_review');
+
+    const reApproveOk = await apiJson(srvObj.baseUrl, `/api/posts/${targetUid}/approve`, { method: 'POST' });
+    assert.equal(reApproveOk.status, 200);
+    assert.equal(reApproveOk.data.post.v2_status, 'approved');
+
+    // V1 posts.json must still remain completely untouched!
+    const v1Raw = JSON.parse(fs.readFileSync(path.join(sb.workspaceRoot, 'output', 'run-20261210-v1', 'posts.json'), 'utf8'));
+    assert.equal(v1Raw[1].status, 'ready_for_review');
+
+    // 7. Reject approving a blocked post (add a valid blocked run and sync it)
+    const blockedRunDir = path.join(sb.workspaceRoot, 'output', 'run-blocked-test');
+    fs.mkdirSync(blockedRunDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(blockedRunDir, 'posts.json'),
+      JSON.stringify([
+        {
+          id: 'blk-01',
+          page_id: 'fpt-football',
+          topic: 'football',
+          content_type: 'news',
+          proposed_at: '2026-12-12T10:00:00+07:00',
+          caption: '',
+          source_ids: [],
+          status: 'blocked',
+          blocked_reason: 'Chưa xác minh được nguồn tin',
+          visual: { kind: 'none', description: '', asset_path: null },
+          video_script_path: null
+        }
+      ])
+    );
+    await apiJson(srvObj.baseUrl, '/api/sync/v1', { method: 'POST' });
+    const blkUid = encodeURIComponent('run-blocked-test::blk-01');
+    const blkApprove = await apiJson(srvObj.baseUrl, `/api/posts/${blkUid}/approve`, { method: 'POST' });
+    assert.equal(blkApprove.status, 400);
+
+    // 8. Media Library & Path traversal security
+    const mediaList = await apiJson(srvObj.baseUrl, '/api/media');
+    const pngItems = mediaList.data.media.filter((m) => m.format_type === 'png');
+    const scriptItems = mediaList.data.media.filter((m) => m.category === 'video_script');
+    assert.equal(pngItems.length, 3);
+    assert.equal(scriptItems.length, 1);
+    assert.equal(scriptItems[0].is_rendered_video, false);
+    assert.equal(scriptItems[0].is_script_only, true);
+
+    // Valid PNG download
+    const pngFileRes = await fetch(`${srvObj.baseUrl}/api/media/${encodeURIComponent(pngItems[0].id)}/file`);
+    assert.equal(pngFileRes.status, 200);
+
+    // Path traversal blocked!
+    const traversalRes = await fetch(`${srvObj.baseUrl}/api/media/inspect?root=output&path=../AGENTS.md`);
+    assert.equal(traversalRes.status, 403);
+    const traversalRes2 = await fetch(`${srvObj.baseUrl}/api/media/inspect?root=unknown&path=package.json`);
+    assert.equal(traversalRes2.status, 403);
+
+    // Upload a real test asset into uploads/
+    const form = new FormData();
+    form.append('file', new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], { type: 'image/png' }), 'test-logo.png');
+    form.append('category', 'logo');
+    form.append('page_id', 'fpt-tech-test');
+    form.append('rights_status', 'verified');
+    const uploadRes = await fetch(`${srvObj.baseUrl}/api/media/upload`, { method: 'POST', body: form });
+    assert.equal(uploadRes.status, 201);
+
+    // 9. Calendar reschedule & conflict detection
+    const schedRes = await apiJson(srvObj.baseUrl, `/api/posts/${encodeURIComponent('run-20261210-v1::post-20261210-01')}/schedule`, {
+      method: 'PATCH',
+      body: JSON.stringify({ scheduled_at: '2026-12-11T11:30:00+07:00' })
+    });
+    assert.equal(schedRes.status, 200);
+    const calRes = await apiJson(srvObj.baseUrl, '/api/calendar');
+    assert.equal(calRes.status, 200);
+    assert.ok(calRes.data.conflicts.length >= 1);
+
+    // 10. Persistence across server restart
+    await new Promise((resolve) => srvObj.server.close(resolve));
+    srvObj = await startTestServer(sb);
+    const afterRestartPosts = await apiJson(srvObj.baseUrl, '/api/posts');
+    const restartedPost2 = afterRestartPosts.data.posts.find((p) => p.uid === 'run-20261210-v1::post-20261210-02');
+    assert.equal(restartedPost2.v2_status, 'approved');
+    assert.ok(restartedPost2.edited_caption.includes('Caption đã chỉnh sửa'));
+
+    const afterRestartTasks = await apiJson(srvObj.baseUrl, '/api/tasks');
+    assert.equal(afterRestartTasks.data.tasks.length, 1);
+  } finally {
+    await new Promise((resolve) => srvObj.server.close(resolve));
+    fs.rmSync(sb.tmp, { recursive: true, force: true });
+  }
+});

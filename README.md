@@ -1,6 +1,6 @@
-# AI Marketing Office V1 — Phòng Marketing AI
+# AI Marketing Office V1 & V2 — Phòng Marketing AI
 
-Hệ thống quy trình sản xuất bản nháp nội dung Facebook V1 chạy trực tiếp trên **Antigravity** (tương thích chuẩn `.agents/skills/` và `AGENTS.md`). Không cần API AI trả phí, không cần Claude Pro hay OpenAI API Key, không cài đặt thư viện npm ngoài. Đây là bộ công cụ tạo, kiểm duyệt và xác thực bản nháp nội dung — chưa triển khai Frontend/Backend, chưa kết nối hoặc đăng bài Facebook.
+Hệ thống quy trình sản xuất bản nháp nội dung Facebook (V1) kết hợp Website quản lý nội bộ (V2) chạy trực tiếp trên máy cá nhân với **Antigravity**. Không cần API AI trả phí, không cần Claude Pro hay OpenAI API Key, chưa triển khai ra Internet, chưa kết nối hoặc đăng bài Facebook.
 
 ## Cấu trúc chính
 - `AGENTS.md`: Nội quy vận hành và ranh giới an toàn bắt buộc.
@@ -8,10 +8,11 @@ Hệ thống quy trình sản xuất bản nháp nội dung Facebook V1 chạy t
 - `knowledge/topics.json`: Từ điển mã chủ đề chuẩn (`football`, `fpt-internet`, `technology`).
 - `knowledge/templates/fanpage.json` & `knowledge/fanpages/*.json`: Bộ nhớ thương hiệu chuẩn hóa 14 nhóm thông tin, thiết kế mở rộng cho 10–100 Fanpage.
 - `workflows/content-pipeline.md`: Quy trình phối hợp 6 bước giữa 7 nhân viên AI.
-- `scripts/check.mjs`: Bộ kiểm thử cấu trúc và quy tắc nghiệp vụ (13 nhóm quy tắc động theo từng Fanpage, kiểm tra `sources.json`, chống trùng lặp liên run và kiểm tra `activity.jsonl`).
-- `scripts/check.test.mjs`: Bộ unit test dùng `node:test` kiểm chứng các tình huống hợp lệ và lỗi.
-- `scripts/log-activity.mjs`: Công cụ ghi nhật ký hoạt động thực tế theo định dạng JSONL (`activity.jsonl`).
-- `examples/`: Dữ liệu mẫu (`posts.demo.json`, `sources.demo.json`) và tài liệu schema.
+- `scripts/check.mjs`, `scripts/check.test.mjs`, `scripts/log-activity.mjs`, `scripts/start-v2.mjs`: Bộ kiểm thử V1, nhật ký hoạt động và lệnh khởi động V2.
+- `BackEnd/`: Node.js + Express REST API chạy trên `127.0.0.1:3001`, kiến trúc Repository (`JsonMarketingRepository` sẵn sàng nâng cấp MongoDB).
+- `FrontEnd/`: React + TypeScript + Vite + Ant Design + Tailwind CSS chạy trên `127.0.0.1:5173`.
+- `data/`: Lưu trữ cục bộ cho dữ liệu duyệt V2 (`v2-db.json`) và tệp tải lên (`uploads/`), tách biệt khỏi `output/<run-id>/posts.json` của V1.
+- `docs/V2-ARCHITECTURE.md`: Tài liệu kiến trúc V2, hướng dẫn khởi động và đề xuất kết nối Facebook V3.
 
 ## Đội ngũ 7 nhân viên AI
 1. **Minh — Marketing Manager** (`marketing-manager`): Điều phối run, lập `brief.md`, ghi `activity.jsonl`, tổng hợp `report.md`, chạy `check.mjs`.

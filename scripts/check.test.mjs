@@ -363,3 +363,27 @@ test('Activity logger writes valid JSONL lines passing validateActivityLog', () 
     fs.rmSync(sb.tmp, { recursive: true, force: true });
   }
 });
+
+test('Rule 7 extension: Rejects caption containing fanpage forbidden_words', () => {
+  const sb = makeSandbox();
+  try {
+    const fptPath = path.join(sb.fanpagesDir, 'fpt-football.json');
+    const fpt = JSON.parse(fs.readFileSync(fptPath, 'utf8'));
+    fpt.formatting_rules.forbidden_words = ['cam kết 100%'];
+    fs.writeFileSync(fptPath, JSON.stringify(fpt, null, 2));
+
+    const { postsPath } = writeRun(sb.outputDir, 'run-01', [
+      basePost({
+        id: 'p-word',
+        topic: 'fpt-internet',
+        content_type: 'promo',
+        caption: 'Internet gia đình ổn định, cam kết 100% hài lòng. Liên hệ 0342/582.999'
+      })
+    ]);
+    const res = validatePosts(postsPath, sb);
+    assert.equal(res.ok, false);
+    assert.ok(res.errors.some((e) => e.includes('forbidden word "cam kết 100%"')));
+  } finally {
+    fs.rmSync(sb.tmp, { recursive: true, force: true });
+  }
+});

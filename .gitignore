@@ -1,5 +1,7 @@
 output/*
 !output/.gitkeep
+data/*
+!data/.gitkeep
 .env
 .env.*
 *.token
@@ -10,5 +12,8 @@ output/*
 *credentials*.json
 *.log
 node_modules/
+BackEnd/node_modules/
+FrontEnd/node_modules/
+FrontEnd/dist/
 .DS_Store
 Thumbs.db

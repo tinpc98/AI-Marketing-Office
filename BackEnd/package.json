@@ -1,0 +1,17 @@
+{
+  "name": "ai-marketing-office-backend",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Local REST API server and repository layer for AI Marketing Office V2",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "cors": "^2.8.5",
+    "express": "^4.21.2",
+    "multer": "^2.5.0"
+  }
+}

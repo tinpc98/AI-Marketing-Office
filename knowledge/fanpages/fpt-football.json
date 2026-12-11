@@ -4,6 +4,7 @@
   "name": "Fanpage bóng đá / FPT (mẫu, cần xác nhận tên thật)",
   "name_verified": false,
   "status": "sample",
+  "facebook_url": null,
   "timezone": "Asia/Ho_Chi_Minh",
   "topics": [
     {
@@ -28,12 +29,19 @@
   "tone": {
     "language": "vi",
     "voice": "Tiếng Việt, thu hút, tiêu đề vừa phải, tự nhiên trên Facebook",
+    "post_length": "120-260 từ, chia đoạn ngắn dễ đọc trên điện thoại",
+    "headline_style": "Gợi mở đúng trọng tâm, không giật tít sai sự thật",
     "notes": "Không in đậm Markdown (**...**) trong caption."
   },
   "formatting_rules": {
     "forbid_markdown_bold": true,
     "hashtags_before_footer": true,
     "max_hashtags": 5,
+    "default_hashtags": [
+      "#BongDa",
+      "#InternetFPT"
+    ],
+    "forbidden_words": [],
     "notes": "Cấm Markdown in đậm; nếu có hashtag phải đặt trước footer."
   },
   "cta_rules": {
@@ -48,6 +56,9 @@
         "verified": true
       }
     ],
+    "cta_templates": [
+      "Liên hệ hotline 0342/582.999 để được tư vấn chi tiết."
+    ],
     "guidelines": "Bài bóng đá khuyến khích tương tác tự nhiên; bài Internet FPT có CTA rõ ràng chỉ dùng thông tin liên hệ đã xác nhận."
   },
   "footer": {
@@ -61,11 +72,13 @@
   "brand_colors": {
     "primary": "#F37021",
     "secondary": "#FFFFFF",
-    "accent": null,
+    "accent": "#111827",
     "palette": [
       "#F37021",
       "#FFFFFF"
     ],
+    "font_family": "Segoe UI / Be Vietnam Pro / sans-serif",
+    "design_style": "Thể thao hiện đại, tương phản cao cam FPT và trắng",
     "verified": true,
     "notes": "Giữ nguyên màu cam FPT (#F37021) kết hợp nền/chữ trắng (#FFFFFF); kiểm tra hướng dẫn nhận diện trước khi đăng."
   },
@@ -77,6 +90,9 @@
   "approved_sources": {
     "verified": false,
     "domains": [],
+    "preferred_sources": [],
+    "blocked_sources": [],
+    "verification_rule": "Tin thời sự phải có tối thiểu 1 nguồn chính thức hoặc báo chí uy tín có URL thực và thời điểm kiểm chứng +07:00.",
     "notes": "Chưa cấu hình danh sách nguồn cố định; chỉ dùng nguồn chính thức hoặc báo chí uy tín có URL và thời điểm kiểm chứng rõ ràng."
   },
   "suggested_times": {
@@ -86,6 +102,21 @@
       "11:30",
       "18:00"
     ],
+    "posts_per_day": 3,
+    "active_days": [
+      "Mon",
+      "Tue",
+      "Wed",
+      "Thu",
+      "Fri",
+      "Sat",
+      "Sun"
+    ],
+    "content_mix": {
+      "promo": 33,
+      "evergreen": 34,
+      "news": 33
+    },
     "notes": "Giờ đăng là đề xuất tham khảo, không phải lịch đăng thực."
   },
   "review_rules": {
@@ -118,6 +149,7 @@
   },
   "offers": {
     "verified": false,
+    "validity_period": null,
     "items": []
   },
   "notes": "Hồ sơ mẫu V1. Chỉ hotline 0342/582.999, màu cam FPT (#F37021), quy tắc không Markdown bold và footer bóng đá được xác nhận trong cấu hình; tên thật, địa bàn, giá, tốc độ gói, ưu đãi và quyền dùng logo giữ trạng thái chưa xác nhận."

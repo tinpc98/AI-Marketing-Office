@@ -1,0 +1,52 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+}
+
+html,
+body,
+#root {
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+body {
+  margin: 0;
+  font-family: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  background-color: #f8fafc;
+  color: #0f172a;
+}
+
+.ant-layout,
+.ant-layout-content,
+.ant-col,
+.ant-card,
+.ant-table-wrapper {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.ant-layout-sider {
+  background: #0f172a !important;
+}
+
+.ant-menu-dark {
+  background: #0f172a !important;
+}
+
+.ant-menu-dark .ant-menu-item-selected {
+  background-color: #f37021 !important;
+  color: #ffffff !important;
+}
+
+.fb-preview-card {
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #ffffff;
+  max-width: 520px;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.06);
+  overflow: hidden;
+}

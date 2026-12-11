@@ -195,6 +195,15 @@ function checkFormattingAndFooter(post, profile, tag, fail) {
     }
   }
 
+  if (Array.isArray(formatting.forbidden_words)) {
+    const lowerCaption = caption.toLowerCase();
+    for (const word of formatting.forbidden_words) {
+      if (typeof word === 'string' && word.trim() && lowerCaption.includes(word.trim().toLowerCase())) {
+        fail(`${tag}: forbidden word "${word.trim()}" found in caption`);
+      }
+    }
+  }
+
   if (post.status === 'blocked') return;
 
   if (typeof formatting.max_hashtags === 'number') {

@@ -4,6 +4,7 @@
   "name": "",
   "name_verified": false,
   "status": "template",
+  "facebook_url": null,
   "timezone": "Asia/Ho_Chi_Minh",
   "topics": [
     {
@@ -20,17 +21,22 @@
   "tone": {
     "language": "vi",
     "voice": "",
+    "post_length": "Ngắn gọn, dễ đọc trên di động (120-280 từ)",
+    "headline_style": "Thu hút, rõ ý chính, không giật tít sai sự thật",
     "notes": null
   },
   "formatting_rules": {
     "forbid_markdown_bold": false,
     "hashtags_before_footer": true,
     "max_hashtags": 5,
+    "default_hashtags": [],
+    "forbidden_words": [],
     "notes": ""
   },
   "cta_rules": {
     "required_for_topics": [],
     "verified_contacts": [],
+    "cta_templates": [],
     "guidelines": ""
   },
   "footer": {
@@ -44,6 +50,8 @@
     "secondary": null,
     "accent": null,
     "palette": [],
+    "font_family": "Segoe UI / Be Vietnam Pro / sans-serif",
+    "design_style": "Tối giản, tương phản cao, chữ rõ nét",
     "verified": false,
     "notes": ""
   },
@@ -55,11 +63,29 @@
   "approved_sources": {
     "verified": false,
     "domains": [],
+    "preferred_sources": [],
+    "blocked_sources": [],
+    "verification_rule": "Đối chiếu nguồn chính thức và ghi rõ URL, ngày xuất bản, thời điểm truy cập +07:00.",
     "notes": ""
   },
   "suggested_times": {
     "verified": false,
     "slots": [],
+    "posts_per_day": 1,
+    "active_days": [
+      "Mon",
+      "Tue",
+      "Wed",
+      "Thu",
+      "Fri",
+      "Sat",
+      "Sun"
+    ],
+    "content_mix": {
+      "promo": 20,
+      "evergreen": 50,
+      "news": 30
+    },
     "notes": "Giờ đăng chỉ là đề xuất tham khảo, không phải lịch đăng thực."
   },
   "review_rules": {
@@ -86,6 +112,7 @@
   },
   "offers": {
     "verified": false,
+    "validity_period": null,
     "items": []
   },
   "notes": ""
