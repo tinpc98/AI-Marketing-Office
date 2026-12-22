@@ -13,6 +13,7 @@ import type {
   MarketingTask,
   MediaItem,
   PostRecord,
+  PosterTemplateCatalog,
   PublicationDryRunResult,
   PublicationMode,
   ProviderHealth,
@@ -53,6 +54,31 @@ export const api = {
     request<{ category: ContentCategoryItem }>(`/api/content-categories/${encodeURIComponent(code)}`, { method: 'PUT', body: JSON.stringify(payload) }),
   deleteContentCategory: (code: string) =>
     request<{ ok: boolean }>(`/api/content-categories/${encodeURIComponent(code)}`, { method: 'DELETE' }),
+  getPosterTemplates: () => request<PosterTemplateCatalog>('/api/poster-templates'),
+  renderPoster: async (payload: {
+    template_code: string;
+    size_code: string;
+    title: string;
+    body?: string;
+    kicker?: string;
+    cta?: string;
+    hotline?: string;
+    footer?: string;
+    primary_color?: string;
+    secondary_color?: string;
+    background_color?: string;
+  }) => {
+    const response = await fetch('/api/poster-templates/render', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.error || `Không tạo được poster (HTTP ${response.status})`);
+    }
+    return response.blob();
+  },
   getProviders: () => request<{ providers: ProviderHealth[] }>('/api/providers'),
   getJobs: () => request<{ jobs: ExecutionJob[]; active_job_id: string | null }>('/api/jobs'),
   confirmJob: (id: string) => request<{ job: ExecutionJob }>(`/api/jobs/${encodeURIComponent(id)}/confirm`, { method: 'POST' }),

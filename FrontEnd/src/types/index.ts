@@ -39,6 +39,11 @@ export interface PublicationDryRunResult extends PublicationMode {
   items: PublicationDryRunItem[];
 }
 
+export interface PosterTemplateCatalog {
+  sizes: Array<{ code: string; width: number; height: number; label: string }>;
+  templates: Array<{ code: string; label: string; kicker: string; output: string }>;
+}
+
 export interface ActivityEvent {
   event_uid?: string;
   timestamp: string;

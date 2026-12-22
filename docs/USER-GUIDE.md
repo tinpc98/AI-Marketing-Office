@@ -18,6 +18,12 @@ Chạy `node scripts/start-v2.mjs`, sau đó mở `http://127.0.0.1:5173`. Khôn
 4. Sửa caption/asset sẽ làm mất hiệu lực approval cũ. Bài mới bắt đầu ở draft; quyết định duyệt cuối thuộc về người dùng.
 5. Lịch nội bộ chỉ lưu thời gian dự kiến. Chưa có chức năng đăng bài Facebook thật hoặc tự chạy scheduler.
 
+## Tạo poster SVG
+
+- Mở Kho Media và dùng Poster Template Studio để chọn một trong 10 bố cục cùng kích thước vuông, dọc, story hoặc ngang.
+- Nhập tiêu đề, nội dung và màu; chỉ điền CTA/hotline đã xác minh. Hệ thống báo lỗi nếu chữ quá dài để bố cục hiển thị đầy đủ.
+- Tạo preview rồi tải SVG thủ công. Poster chỉ có vector, chữ và màu; logo/ảnh cần được ghép riêng sau khi xác minh quyền sử dụng. Tệp tải xuống chưa tự được thêm vào Kho Media.
+
 ## Backup
 
 Sao lưu `data/v2-db.json`, `knowledge/fanpages/`, `knowledge/topics.json`, `knowledge/content-categories.json` và `output/`. Không commit backup vận hành hoặc thông tin riêng tư.

@@ -38,6 +38,7 @@ import {
   writeContentCategories
 } from './services/contentCategoryCatalog.js';
 import { dryRunPublication, getPublicationMode } from './publishing/publicationService.js';
+import { listPosterTemplates, renderPosterSvg } from './design/posterTemplateEngine.js';
 
 function readPngDimensions(filePath) {
   try {
@@ -396,6 +397,23 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
     writeContentCategories(resolvedRoot, categories.filter((item) => item.code !== category.code));
     return res.json({ ok: true });
   }));
+
+  app.get('/api/poster-templates', (_req, res) => {
+    res.json(listPosterTemplates());
+  });
+
+  app.post('/api/poster-templates/render', (req, res) => {
+    try {
+      const result = renderPosterSvg(req.body ?? {});
+      res.setHeader('Content-Type', result.mime_type);
+      res.setHeader('Content-Disposition', `attachment; filename="${result.filename}"`);
+      res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox; frame-ancestors 'none'");
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      return res.send(result.svg);
+    } catch (error) {
+      return res.status(error.statusCode ?? 400).json({ error: error.message || 'Không tạo được poster.' });
+    }
+  });
 
   // --- AI Execution Engine & Job Queue APIs ---
   app.get(

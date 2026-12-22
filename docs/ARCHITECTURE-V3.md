@@ -29,6 +29,10 @@ Ngày cập nhật: 2026-12-22.
 - `data/backups/`: bản sao dữ liệu vận hành và hồ sơ trước khi thay đổi đợt này.
 - `output/`: run V1/AI; không ghi đè run đã tồn tại.
 
+## Poster SVG cục bộ
+
+`PosterTemplateStudio` lấy danh mục từ `GET /api/poster-templates` và gửi trường chữ/màu đến `POST /api/poster-templates/render`. Backend dựng SVG thuần vector bằng danh sách template cố định, escape XML, kiểm tra màu và giới hạn độ dài theo kích thước; phản hồi được tải về sau thao tác của người dùng. Không nhúng URL, ảnh hoặc logo, không ghi file tự động vào Kho Media hay `output/`. Preview hiển thị SVG trong thẻ ảnh; output cần được người dùng kiểm tra trước khi dùng cho bài.
+
 ## Giới hạn toàn vẹn
 
 Revision lock chỉ phối hợp ghi trong một process backend cục bộ; không dùng nhiều backend instance đồng thời. Backup `.bak` hỗ trợ phục hồi gần nhất. Trước khi bật multi-user hoặc chạy nhiều instance, cần chuyển lưu trữ sang database có transaction và kiểm thử phục hồi.

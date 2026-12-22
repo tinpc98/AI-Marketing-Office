@@ -24,6 +24,7 @@ import {
 import type { UploadFile } from 'antd/es/upload/interface';
 import { api } from '../api/client';
 import type { FanpageConfig, MediaItem } from '../types';
+import { PosterTemplateStudio } from '../components/PosterTemplateStudio';
 
 interface MediaPageProps {
   refreshSignal: number;
@@ -146,6 +147,8 @@ export const MediaPage: React.FC<MediaPageProps> = ({ refreshSignal, onDataChang
         message="Kho hình ảnh và kịch bản video — Bảo vệ đường dẫn an toàn & minh bạch bản quyền"
         description="Hệ thống phân biệt rõ poster PNG/HTML thực tế với kịch bản video Markdown (chưa dựng MP4). Chỉ phục vụ tệp trong output/ và data/uploads/."
       />
+
+      <PosterTemplateStudio />
 
       <Card loading={loading}>
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">

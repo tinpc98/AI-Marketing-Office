@@ -13,8 +13,40 @@ import {
 } from '../src/providers/CodexCLIProvider.js';
 import { BaseAIProvider } from '../src/providers/BaseAIProvider.js';
 import { analyzePostDuplicates, computeTextSimilarity } from '../src/services/dedupService.js';
+import { listPosterTemplates, renderPosterSvg } from '../src/design/posterTemplateEngine.js';
 
 const REAL_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+test('Poster template engine lists local SVG formats, escapes user content, and rejects invalid input', async () => {
+  const catalog = listPosterTemplates();
+  assert.equal(catalog.templates.length, 10);
+  assert.deepEqual(catalog.sizes.map(({ code }) => code), ['square', 'portrait', 'story', 'landscape']);
+  for (const template of catalog.templates) {
+    for (const size of catalog.sizes) {
+      const rendered = renderPosterSvg({ template_code: template.code, size_code: size.code, title: 'Sample poster' });
+      assert.match(rendered.svg, new RegExp(`width="${size.width}" height="${size.height}"`));
+      assert.match(rendered.svg, /<svg\b/);
+      assert.doesNotMatch(rendered.svg, /<script\b|<image\b|<foreignObject\b|\bhref\s*=/i);
+    }
+  }
+
+  const output = renderPosterSvg({
+    template_code: 'brand-general',
+    size_code: 'portrait',
+    title: 'Hi <script>',
+    body: 'Nội dung thử nghiệm',
+    cta: 'Tìm hiểu',
+    hotline: 'Hotline đã xác minh'
+  });
+  assert.equal(output.mime_type, 'image/svg+xml; charset=utf-8');
+  assert.match(output.svg, /width="1080" height="1350"/);
+  assert.match(output.svg, /Hi &lt;script&gt;/);
+  assert.doesNotMatch(output.svg, /<script\b|<image\b|<foreignObject\b|\son[a-z]+\s*=|\bhref\s*=/i);
+
+  assert.throws(() => renderPosterSvg({ template_code: 'unknown', title: 'Title' }), (error) => error.statusCode === 400);
+  assert.throws(() => renderPosterSvg({ template_code: 'brand-general', title: 'Title', primary_color: 'red' }), (error) => error.statusCode === 400);
+  assert.throws(() => renderPosterSvg({ template_code: 'brand-general', title: ' ' }), (error) => error.statusCode === 400);
+});
 
 function makeSandbox() {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'aimo-v21-'));
@@ -75,6 +107,37 @@ async function apiJson(baseUrl, pathname, options = {}) {
   });
   return { status: res.status, data: await res.json() };
 }
+
+test('Poster template API returns catalog and safe SVG downloads without writing assets', async () => {
+  const sb = makeSandbox();
+  const srv = await startServer(sb);
+  try {
+    const catalog = await apiJson(srv.baseUrl, '/api/poster-templates');
+    assert.equal(catalog.status, 200);
+    assert.equal(catalog.data.templates.length, 10);
+
+    const response = await fetch(`${srv.baseUrl}/api/poster-templates/render`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ template_code: 'brand-general', size_code: 'square', title: '<svg onload="alert(1)">' })
+    });
+    const svg = await response.text();
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type') ?? '', /image\/svg\+xml/);
+    assert.match(response.headers.get('content-security-policy') ?? '', /sandbox/);
+    assert.match(svg, /&lt;svg onload=&quot;alert\(1\)&quot;&gt;/);
+    assert.doesNotMatch(svg, /<script\b|<image\b|<foreignObject\b|<(?:svg|rect|text|tspan)\b[^>]*\son[a-z]+\s*=|\bhref\s*=/i);
+
+    const invalid = await apiJson(srv.baseUrl, '/api/poster-templates/render', {
+      method: 'POST', body: JSON.stringify({ template_code: 'unknown', title: 'Title' })
+    });
+    assert.equal(invalid.status, 400);
+    assert.deepEqual(fs.readdirSync(path.join(sb.workspaceRoot, 'output')), ['run-20261210-v1']);
+  } finally {
+    await new Promise((resolve) => srv.server.close(resolve));
+    fs.rmSync(sb.tmp, { recursive: true, force: true });
+  }
+});
 
 test('CodexCLIProvider detects not installed, not logged in, rate limit, and blocks unsafe flags / escapes', async () => {
   const notInstalled = new CodexCLIProvider({ resolveCodexEntry: () => null });
