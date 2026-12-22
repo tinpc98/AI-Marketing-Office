@@ -239,7 +239,8 @@ export interface ReviewChecklist {
   conflict_detected: boolean;
   verified_content_matches_source: boolean;
   notes: string;
-  items: Record<string, boolean>;
+  items: Record<string, boolean | 'pass' | 'fail' | 'not_checked' | 'not_applicable'>;
+  item_reasons?: Record<string, string>;
 }
 
 export interface PostRecord {

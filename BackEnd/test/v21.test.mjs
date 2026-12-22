@@ -38,6 +38,18 @@ function makeSandbox() {
   fs.copyFileSync(path.join(REAL_ROOT, 'scripts', 'check.mjs'), path.join(workspaceRoot, 'scripts', 'check.mjs'));
   fs.copyFileSync(path.join(REAL_ROOT, 'scripts', 'log-activity.mjs'), path.join(workspaceRoot, 'scripts', 'log-activity.mjs'));
   fs.cpSync(path.join(REAL_ROOT, 'output', 'run-20261210-v1'), path.join(workspaceRoot, 'output', 'run-20261210-v1'), { recursive: true });
+  const fixturePostsPath = path.join(workspaceRoot, 'output', 'run-20261210-v1', 'posts.json');
+  const fixturePosts = JSON.parse(fs.readFileSync(fixturePostsPath, 'utf8'));
+  for (const post of fixturePosts) {
+    post.caption = post.caption.replaceAll('0342/582.999', '0342.582.999');
+    post.visual.description = post.visual.description.replaceAll('0342/582.999', '0342.582.999');
+  }
+  fs.writeFileSync(fixturePostsPath, JSON.stringify(fixturePosts, null, 2), 'utf8');
+  const fixtureAssetsDir = path.join(workspaceRoot, 'output', 'run-20261210-v1', 'assets');
+  for (const name of fs.readdirSync(fixtureAssetsDir).filter((name) => name.endsWith('.html'))) {
+    const assetPath = path.join(fixtureAssetsDir, name);
+    fs.writeFileSync(assetPath, fs.readFileSync(assetPath, 'utf8').replaceAll('0342/582.999', '0342.582.999'), 'utf8');
+  }
 
   return { tmp, workspaceRoot, dataDir };
 }
@@ -80,6 +92,26 @@ test('CodexCLIProvider detects not installed, not logged in, rate limit, and blo
   assert.equal(h2.installed, true);
   assert.equal(h2.authenticated, false);
   assert.equal(h2.ready, false);
+
+  const apiKeyAuth = new CodexCLIProvider({
+    resolveCodexEntry: () => ({ executable: 'node', prefixArgs: ['codex.js'] }),
+    runProbe: async (_exe, args) => args.includes('--version')
+      ? { code: 0, stdout: 'codex-cli test', stderr: '' }
+      : { code: 0, stdout: 'Logged in using API key', stderr: '' }
+  });
+  const apiKeyHealth = await apiKeyAuth.checkHealth();
+  assert.equal(apiKeyHealth.auth_method, 'api_key');
+  assert.equal(apiKeyHealth.ready, false);
+
+  const unknownAuth = new CodexCLIProvider({
+    resolveCodexEntry: () => ({ executable: 'node', prefixArgs: ['codex.js'] }),
+    runProbe: async (_exe, args) => args.includes('--version')
+      ? { code: 0, stdout: 'codex-cli test', stderr: '' }
+      : { code: 0, stdout: 'Codex session is available', stderr: '' }
+  });
+  const unknownHealth = await unknownAuth.checkHealth();
+  assert.equal(unknownHealth.auth_method, 'unknown');
+  assert.equal(unknownHealth.ready, false);
 
   // Command injection / unsafe flag protection
   assert.throws(() => sanitizeExecutionArguments(['exec', '--yolo']), /Forbidden unsafe Codex flag/);
@@ -127,6 +159,59 @@ test('CodexCLIProvider detects not installed, not logged in, rate limit, and blo
     assert.equal(execRes.next_status, 'rate_limited');
     assert.equal(execRes.error_code, 'RATE_LIMITED');
   } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('CodexCLIProvider limits child environment and stops timed out processes', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'aimo-codex-timeout-'));
+  const sandboxesRoot = path.join(tmp, 'sandboxes');
+  const sandboxDir = path.join(sandboxesRoot, 'job-timeout');
+  fs.mkdirSync(sandboxDir, { recursive: true });
+  const previousKey = process.env.OPENAI_API_KEY;
+  const previousMarker = process.env.AIMO_TEST_SECRET;
+  process.env.OPENAI_API_KEY = 'test-only-never-pass-this';
+  process.env.AIMO_TEST_SECRET = 'test-only-secret';
+  let capturedEnv;
+  let killCalled = false;
+  try {
+    const provider = new CodexCLIProvider({
+      resolveCodexEntry: () => ({ executable: 'codex-test', prefixArgs: [] }),
+      runProbe: async (_exe, args) => args.includes('--version')
+        ? { code: 0, stdout: 'codex-cli test', stderr: '' }
+        : { code: 0, stdout: 'Logged in using ChatGPT', stderr: '' },
+      executionTimeoutMs: 10,
+      spawnProcess: (_exe, _args, options) => {
+        capturedEnv = options.env;
+        const child = new EventEmitter();
+        child.stdout = new EventEmitter();
+        child.stderr = new EventEmitter();
+        child.stdin = { write: () => {}, end: () => {} };
+        child.kill = () => {
+          killCalled = true;
+          setImmediate(() => child.emit('close', null));
+        };
+        return child;
+      }
+    });
+
+    const keepEventLoopAlive = setTimeout(() => {}, 1000);
+    const result = await provider.executeJob({
+      job: { job_id: 'job-timeout' },
+      prompt: 'test',
+      sandboxDir,
+      sandboxesRoot
+    });
+    clearTimeout(keepEventLoopAlive);
+    assert.equal(result.error_code, 'CODEX_TIMEOUT');
+    assert.equal(killCalled, true);
+    assert.equal(capturedEnv.OPENAI_API_KEY, undefined);
+    assert.equal(capturedEnv.AIMO_TEST_SECRET, undefined);
+  } finally {
+    if (previousKey === undefined) delete process.env.OPENAI_API_KEY;
+    else process.env.OPENAI_API_KEY = previousKey;
+    if (previousMarker === undefined) delete process.env.AIMO_TEST_SECRET;
+    else process.env.AIMO_TEST_SECRET = previousMarker;
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
@@ -249,8 +334,8 @@ test('Execution Engine: JobQueue concurrency, cancel, restart recovery, sandbox 
             page_id: 'fpt-football',
             topic: 'football',
             content_type: 'evergreen',
-            proposed_at: '2026-12-13T18:00:00+07:00',
-            caption: `Nội dung evergreen kiểm thử từ Mock Provider (${job.job_id})\n\n#BongDa\n\nlắp wifi FPT liên hệ hotline 0342/582.999`,
+            proposed_at: `${job.date_from}T18:00:00+07:00`,
+            caption: `Nội dung evergreen kiểm thử từ Mock Provider (${job.job_id})\n\n#BongDa\n\nlắp wifi FPT liên hệ hotline 0342.582.999`,
             source_ids: [],
             status: 'ready_for_review',
             blocked_reason: null,
@@ -346,7 +431,7 @@ test('Execution Engine: JobQueue concurrency, cancel, restart recovery, sandbox 
           topic: 'football',
           content_type: 'evergreen',
           proposed_at: '2026-12-15T10:00:00+07:00',
-          caption: 'Bài test mismatch run_id\n\nlắp wifi FPT liên hệ hotline 0342/582.999',
+          caption: 'Bài test mismatch run_id\n\nlắp wifi FPT liên hệ hotline 0342.582.999',
           source_ids: [],
           status: 'ready_for_review',
           blocked_reason: null,
@@ -488,5 +573,173 @@ test('Execution Engine: JobQueue concurrency, cancel, restart recovery, sandbox 
   } finally {
     await new Promise((r) => srv.server.close(r));
     fs.rmSync(sb.tmp, { recursive: true, force: true });
+  }
+});
+
+test('Marketing task validation rejects invalid scope and formats across API entry points', async () => {
+  const sb = makeSandbox();
+  const srv = await startServer(sb);
+  try {
+    const createPage = await apiJson(srv.baseUrl, '/api/fanpages', {
+      method: 'POST',
+      body: JSON.stringify({
+        id: 'inactive-test-page',
+        name: 'Page ngừng hoạt động',
+        status: 'inactive',
+        topics: [{ code: 'football', label: 'Bóng đá' }]
+      })
+    });
+    assert.equal(createPage.status, 201);
+    const techPage = await apiJson(srv.baseUrl, '/api/fanpages', {
+      method: 'POST',
+      body: JSON.stringify({
+        id: 'technology-only-page',
+        name: 'Technology only',
+        status: 'active',
+        topics: [{ code: 'technology', label: 'Công nghệ' }]
+      })
+    });
+    assert.equal(techPage.status, 201);
+
+    const base = {
+      title: 'Task validation',
+      goal: 'Kiểm tra dữ liệu',
+      page_ids: ['fpt-football'],
+      topics: ['football'],
+      post_count: 1,
+      date_from: '2026-12-22',
+      date_to: '2026-12-22',
+      formats: ['caption']
+    };
+    const cases = [
+      { ...base, post_count: 0 },
+      { ...base, post_count: -1 },
+      { ...base, post_count: 1.5 },
+      { ...base, post_count: 31 },
+      { ...base, page_ids: ['fpt-football', 'fpt-football'] },
+      { ...base, page_ids: ['inactive-test-page'] },
+      { ...base, topics: ['unknown-topic'] },
+      { ...base, page_ids: ['technology-only-page'], topics: ['football'] },
+      { ...base, date_from: '2026-12-23', date_to: '2026-12-22' },
+      { ...base, date_from: '2026-02-30' },
+      { ...base, formats: ['shell'] },
+      { ...base, provider_id: 'missing-provider' }
+    ];
+    for (const payload of cases) {
+      const result = await apiJson(srv.baseUrl, '/api/tasks', { method: 'POST', body: JSON.stringify(payload) });
+      assert.equal(result.status, 400, JSON.stringify(payload));
+    }
+
+    const chat = await apiJson(srv.baseUrl, '/api/chat-dispatch', {
+      method: 'POST',
+      body: JSON.stringify({ request_text: 'test', ...base, post_count: 0 })
+    });
+    assert.equal(chat.status, 400);
+    const job = await apiJson(srv.baseUrl, '/api/jobs', {
+      method: 'POST',
+      body: JSON.stringify({ ...base, page_ids: ['missing-page'] })
+    });
+    assert.equal(job.status, 400);
+    const campaign = await apiJson(srv.baseUrl, '/api/campaigns/batch-plan', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: 'Invalid mix', page_ids: ['fpt-football'], posts_per_day: 1, days: 2,
+        date_from: '2026-12-22', content_mix: { news: 30, evergreen: 30, promo: 30 }
+      })
+    });
+    assert.equal(campaign.status, 400);
+  } finally {
+    await new Promise((resolve) => srv.server.close(resolve));
+    fs.rmSync(sb.tmp, { recursive: true, force: true });
+  }
+});
+
+test('V1 sync marks partial output accurately and never completes a cancelled task', async () => {
+  const sb = makeSandbox();
+  const srv = await startServer(sb);
+  try {
+    const partial = await apiJson(srv.baseUrl, '/api/tasks', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: 'Three posts expected', goal: 'Expected three outputs', page_ids: ['fpt-football'],
+        topics: ['football'], post_count: 3, date_from: '2026-12-22', date_to: '2026-12-23', formats: ['caption']
+      })
+    });
+    assert.equal(partial.status, 201);
+    const partialTask = partial.data.task;
+    const partialRunDir = path.join(sb.workspaceRoot, 'output', partialTask.run_id);
+    fs.mkdirSync(partialRunDir, { recursive: true });
+    fs.writeFileSync(path.join(partialRunDir, 'brief.md'), `Task ID: ${partialTask.task_id}\nRun ID: ${partialTask.run_id}\n`, 'utf8');
+    fs.writeFileSync(path.join(partialRunDir, 'posts.json'), JSON.stringify([
+      {
+        id: 'one-of-three', page_id: 'fpt-football', topic: 'football', content_type: 'evergreen',
+        proposed_at: '2026-12-22T18:00:00+07:00',
+        caption: 'Một bài trong ba bài được yêu cầu.\n\nlắp wifi FPT liên hệ hotline 0342.582.999',
+        source_ids: [], status: 'ready_for_review', blocked_reason: null,
+        visual: { kind: 'none', description: '', asset_path: null }, video_script_path: null
+      }
+    ], null, 2));
+
+    const sync = await apiJson(srv.baseUrl, '/api/sync/v1', { method: 'POST' });
+    assert.ok(sync.data.report.tasks_partially_completed.some((item) => item.task_id === partialTask.task_id));
+    const tasksAfterPartial = await apiJson(srv.baseUrl, '/api/tasks');
+    const partialAfter = tasksAfterPartial.data.tasks.find((task) => task.task_id === partialTask.task_id);
+    assert.equal(partialAfter.status, 'partially_completed');
+    assert.equal(partialAfter.validated_post_count, 1);
+    assert.match(partialAfter.reconciliation_issues.join(' '), /không khớp 3 bài/);
+
+    const cancelled = await apiJson(srv.baseUrl, '/api/tasks', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: 'Cancelled output', goal: 'Do not import as complete', page_ids: ['fpt-football'],
+        topics: ['football'], post_count: 1, date_from: '2026-12-22', date_to: '2026-12-22', formats: ['caption']
+      })
+    });
+    assert.equal(cancelled.status, 201);
+    await apiJson(srv.baseUrl, `/api/jobs/${cancelled.data.job.job_id}/cancel`, { method: 'POST' });
+    const cancelledTask = cancelled.data.task;
+    const cancelledRunDir = path.join(sb.workspaceRoot, 'output', cancelledTask.run_id);
+    fs.mkdirSync(cancelledRunDir, { recursive: true });
+    fs.writeFileSync(path.join(cancelledRunDir, 'brief.md'), `Task ID: ${cancelledTask.task_id}\nRun ID: ${cancelledTask.run_id}\n`, 'utf8');
+    fs.writeFileSync(path.join(cancelledRunDir, 'posts.json'), JSON.stringify([
+      {
+        id: 'cancelled-result', page_id: 'fpt-football', topic: 'football', content_type: 'evergreen',
+        proposed_at: '2026-12-22T18:00:00+07:00',
+        caption: 'Kết quả còn lại trong output.\n\nlắp wifi FPT liên hệ hotline 0342.582.999',
+        source_ids: [], status: 'ready_for_review', blocked_reason: null,
+        visual: { kind: 'none', description: '', asset_path: null }, video_script_path: null
+      }
+    ], null, 2));
+    await apiJson(srv.baseUrl, '/api/sync/v1', { method: 'POST' });
+    const finalState = await srv.repository.getState();
+    assert.equal(finalState.tasks.find((task) => task.task_id === cancelledTask.task_id).status, 'created');
+    assert.equal(finalState.jobs.find((job) => job.job_id === cancelled.data.job.job_id).status, 'cancelled');
+  } finally {
+    await new Promise((resolve) => srv.server.close(resolve));
+    fs.rmSync(sb.tmp, { recursive: true, force: true });
+  }
+});
+
+test('Json repository serializes updates, detects stale writes, and keeps a recovery backup', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'aimo-json-atomic-'));
+  try {
+    const { JsonMarketingRepository } = await import('../src/repositories/JsonMarketingRepository.js');
+    const repository = new JsonMarketingRepository(tmp);
+    await repository.init();
+    const [first, stale] = await Promise.all([repository.getState(), repository.getState()]);
+    first.tasks.push({ task_id: 'task-a' });
+    await repository.saveState(first);
+    stale.tasks.push({ task_id: 'task-stale' });
+    await assert.rejects(repository.saveState(stale), (error) => error.code === 'STATE_CONFLICT');
+
+    await Promise.all(Array.from({ length: 20 }, (_, index) => repository.updateState((state) => {
+      state.tasks.push({ task_id: `atomic-${index}` });
+    })));
+    const finalState = await repository.getState();
+    assert.equal(finalState.tasks.length, 21);
+    assert.equal(new Set(finalState.tasks.map((task) => task.task_id)).size, finalState.tasks.length);
+    assert.equal(fs.existsSync(`${repository.dbPath}.bak`), true);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

@@ -52,18 +52,18 @@
     "verified_contacts": [
       {
         "type": "hotline",
-        "value": "0342/582.999",
+        "value": "0342.582.999",
         "label": "Hotline tư vấn lắp wifi FPT",
         "verified": true
       }
     ],
     "cta_templates": [
-      "Liên hệ hotline 0342/582.999 để được tư vấn chi tiết."
+      "Liên hệ hotline 0342.582.999 để được tư vấn chi tiết."
     ],
     "guidelines": "Bài bóng đá khuyến khích tương tác tự nhiên; bài Internet FPT có CTA rõ ràng chỉ dùng thông tin liên hệ đã xác nhận."
   },
   "footer": {
-    "text": "lắp wifi FPT liên hệ hotline 0342/582.999",
+    "text": "lắp wifi FPT liên hệ hotline 0342.582.999",
     "scope": [
       "football"
     ],
@@ -153,5 +153,5 @@
     "validity_period": null,
     "items": []
   },
-  "notes": "Hồ sơ mẫu V1. Chỉ hotline 0342/582.999, màu cam FPT (#F37021), quy tắc không Markdown bold và footer bóng đá được xác nhận trong cấu hình; tên thật, địa bàn, giá, tốc độ gói, ưu đãi và quyền dùng logo giữ trạng thái chưa xác nhận."
+  "notes": "Hồ sơ mẫu V1. Chỉ hotline 0342.582.999, màu cam FPT (#F37021), quy tắc không Markdown bold và footer bóng đá được xác nhận trong cấu hình; tên thật, địa bàn, giá, tốc độ gói, ưu đãi và quyền dùng logo giữ trạng thái chưa xác nhận."
 }

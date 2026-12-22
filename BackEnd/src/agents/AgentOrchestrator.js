@@ -1,4 +1,5 @@
 import { nowVietnamIso } from '../services/v1SyncService.js';
+import { randomUUID } from 'node:crypto';
 
 export class AgentOrchestrator {
   constructor({ repository, dispatcher, queue, providers }) {
@@ -15,14 +16,17 @@ export class AgentOrchestrator {
     const nowVn = nowVietnamIso();
     const dateCompact = nowVn.slice(0, 10).replace(/-/g, '');
     const seq = String(existingTasks.length + 1).padStart(3, '0');
-    const taskId = `MKT-${dateCompact}-${seq}`;
-    const runId = `run-${dateCompact}-${seq.toLowerCase()}-${Date.now().toString().slice(-4)}`;
-    const jobId = `JOB-${dateCompact}-${String(existingJobs.length + 1).padStart(3, '0')}`;
+    const uniqueSuffix = randomUUID().slice(0, 8);
+    const taskId = `MKT-${dateCompact}-${seq}-${uniqueSuffix}`;
+    const runId = `run-${dateCompact}-${seq.toLowerCase()}-${uniqueSuffix}`;
+    const jobId = `JOB-${dateCompact}-${String(existingJobs.length + 1).padStart(3, '0')}-${uniqueSuffix}`;
 
     const providerId = payload.provider_id || 'manual_antigravity';
     if (!this.providers.has(providerId)) {
       throw new Error(`Provider "${providerId}" không hợp lệ`);
     }
+    const topicsByPage = payload.topics_by_page ?? Object.fromEntries((payload.page_ids ?? []).map((pageId) => [pageId, payload.topics ?? []]));
+    const topicCodes = [...new Set(Object.values(topicsByPage).flat())];
 
     const task = {
       task_id: taskId,
@@ -31,7 +35,8 @@ export class AgentOrchestrator {
       title: payload.title,
       page_ids: payload.page_ids,
       goal: payload.goal,
-      topics: payload.topics,
+      topics: topicCodes,
+      topics_by_page: topicsByPage,
       post_count: Number(payload.post_count),
       date_from: payload.date_from || nowVn.slice(0, 10),
       date_to: payload.date_to || nowVn.slice(0, 10),
@@ -61,6 +66,7 @@ export class AgentOrchestrator {
       page_ids: task.page_ids,
       goal: task.goal,
       topics: task.topics,
+      topics_by_page: task.topics_by_page,
       post_count: task.post_count,
       date_from: task.date_from,
       date_to: task.date_to,
@@ -107,7 +113,8 @@ export class AgentOrchestrator {
     visual_requirement,
     video_requirement,
     provider_id = 'manual_antigravity',
-    max_posts_per_batch = 3
+    max_posts_per_batch = 3,
+    topics_by_page = {}
   }) {
     const safeBatchCap = Math.min(Math.max(Number(max_posts_per_batch) || 3, 1), 10);
     const totalPosts = page_ids.length * Number(posts_per_day) * Number(days);
@@ -147,8 +154,9 @@ export class AgentOrchestrator {
         jobCounter += 1;
         const tSeq = String(taskCounter).padStart(3, '0');
         const jSeq = String(jobCounter).padStart(3, '0');
-        const taskId = `MKT-${dateCompact}-${tSeq}`;
-        const jobId = `JOB-${dateCompact}-${jSeq}`;
+        const uniqueSuffix = randomUUID().slice(0, 8);
+        const taskId = `MKT-${dateCompact}-${tSeq}-${uniqueSuffix}`;
+        const jobId = `JOB-${dateCompact}-${jSeq}-${uniqueSuffix}`;
         const runId = `run-${dateCompact}-${tSeq.toLowerCase()}-b${batchIndex}`;
 
         const batchGoal = `${title} (Batch ${batchIndex} cho ${pageId}: ${batchCount} bài; tỷ lệ ${mix.news}% tin tức, ${mix.evergreen}% tương tác, ${mix.promo}% quảng cáo). Tin tức tương lai chỉ lập kế hoạch chủ đề dự kiến, không bịa kết quả.`;
@@ -160,7 +168,8 @@ export class AgentOrchestrator {
           title: `${title} — ${pageId} (Batch ${batchIndex})`,
           page_ids: [pageId],
           goal: batchGoal,
-          topics: ['football', 'fpt-internet', 'technology'],
+          topics: topics_by_page[pageId] ?? [],
+          topics_by_page: { [pageId]: topics_by_page[pageId] ?? [] },
           post_count: batchCount,
           date_from,
           date_to: dateToStr,

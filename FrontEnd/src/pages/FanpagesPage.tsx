@@ -835,7 +835,7 @@ export const FanpagesPage: React.FC<FanpagesPageProps> = ({ refreshSignal, onDat
                       <Input placeholder="https://facebook.com/..." />
                     </Form.Item>
                     <Form.Item name="hotline" label="Hotline xác nhận">
-                      <Input placeholder="vd: 0342/582.999" />
+                      <Input placeholder="vd: 0342.582.999" />
                     </Form.Item>
                     <Form.Item name="topic_codes" label="Danh mục chủ đề" rules={[{ required: true }]}>
                       <Select mode="multiple" options={topics.map((t) => ({ value: t.code, label: `${t.label} (${t.code})` }))} />

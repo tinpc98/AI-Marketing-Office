@@ -24,43 +24,37 @@ export class JobQueue {
   }
 
   async confirmAndEnqueue(jobId) {
-    const state = await this.repository.getState();
-    const jobs = [...(state.jobs ?? [])];
-    const idx = jobs.findIndex((j) => j.job_id === jobId);
-    if (idx < 0) throw new Error(`Không tìm thấy job "${jobId}"`);
-
-    const job = jobs[idx];
-    const enqueueable = ['pending', 'failed', 'cancelled', 'interrupted', 'rate_limited', 'partially_completed'];
-    if (!enqueueable.includes(job.status)) {
-      throw new Error(`Không thể xếp hàng job đang ở trạng thái "${job.status}"`);
-    }
-
-    jobs[idx] = {
-      ...job,
-      status: 'queued',
-      confirmed_at: nowVietnamIso(),
-      error: null,
-      error_code: null
-    };
-    await this.repository.saveState({ ...state, jobs });
+    let job = null;
+    await this.repository.updateState((state) => {
+      const idx = (state.jobs ?? []).findIndex((item) => item.job_id === jobId);
+      if (idx < 0) throw new Error(`Không tìm thấy job "${jobId}"`);
+      const current = state.jobs[idx];
+      const enqueueable = ['pending', 'failed', 'cancelled', 'interrupted', 'rate_limited', 'partially_completed'];
+      if (!enqueueable.includes(current.status)) throw new Error(`Không thể xếp hàng job đang ở trạng thái "${current.status}"`);
+      job = {
+        ...current,
+        status: 'queued',
+        confirmed_at: nowVietnamIso(),
+        error: null,
+        error_code: null
+      };
+      state.jobs[idx] = job;
+    });
     await this.logService?.appendJobLog(jobId, {
       level: 'info',
       message: 'Người dùng đã xác nhận chạy; đưa vào hàng đợi (tối đa 1 tác vụ chạy đồng thời).'
     });
-    this.logService?.emitUpdate('job_updated', jobs[idx]);
+    this.logService?.emitUpdate('job_updated', job);
 
     // Trigger asynchronous queue pump (non-blocking API response)
     void this.processNext();
-    return jobs[idx];
+    return job;
   }
 
   async cancel(jobId) {
-    const state = await this.repository.getState();
-    const jobs = [...(state.jobs ?? [])];
-    const idx = jobs.findIndex((j) => j.job_id === jobId);
-    if (idx < 0) throw new Error(`Không tìm thấy job "${jobId}"`);
-
-    const job = jobs[idx];
+    const currentState = await this.repository.getState();
+    const job = (currentState.jobs ?? []).find((item) => item.job_id === jobId);
+    if (!job) throw new Error(`Không tìm thấy job "${jobId}"`);
     if (['completed', 'cancelled'].includes(job.status)) {
       throw new Error(`Job đã ở trạng thái "${job.status}", không thể hủy.`);
     }
@@ -72,19 +66,27 @@ export class JobQueue {
       }
     }
 
-    jobs[idx] = {
-      ...job,
-      status: 'cancelled',
-      finished_at: nowVietnamIso(),
-      error: 'Người dùng đã hủy nhiệm vụ.'
-    };
-    await this.repository.saveState({ ...state, jobs });
+    let cancelledJob = null;
+    await this.repository.updateState((state) => {
+      const idx = (state.jobs ?? []).findIndex((item) => item.job_id === jobId);
+      if (idx < 0) throw new Error(`Không tìm thấy job "${jobId}"`);
+      if (['completed', 'cancelled'].includes(state.jobs[idx].status)) {
+        throw new Error(`Job đã ở trạng thái "${state.jobs[idx].status}", không thể hủy.`);
+      }
+      cancelledJob = {
+        ...state.jobs[idx],
+        status: 'cancelled',
+        finished_at: nowVietnamIso(),
+        error: 'Người dùng đã hủy nhiệm vụ.'
+      };
+      state.jobs[idx] = cancelledJob;
+    });
     await this.logService?.appendJobLog(jobId, {
       level: 'warn',
       message: 'Nhiệm vụ đã bị hủy theo yêu cầu người dùng.'
     });
-    this.logService?.emitUpdate('job_updated', jobs[idx]);
-    return jobs[idx];
+    this.logService?.emitUpdate('job_updated', cancelledJob);
+    return cancelledJob;
   }
 
   async processNext() {

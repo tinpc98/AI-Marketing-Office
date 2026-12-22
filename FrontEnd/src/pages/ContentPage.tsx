@@ -3,7 +3,6 @@ import {
   Alert,
   Button,
   Card,
-  Checkbox,
   Descriptions,
   Drawer,
   Empty,
@@ -73,6 +72,13 @@ const CHECKLIST_LABELS: Record<string, string> = {
   formatting_and_footer: 'Đúng định dạng & footer'
 };
 
+const CHECKLIST_STATUS_OPTIONS = [
+  { value: 'not_checked', label: 'Chưa kiểm tra' },
+  { value: 'pass', label: 'Đạt' },
+  { value: 'fail', label: 'Không đạt' },
+  { value: 'not_applicable', label: 'Không áp dụng (cần lý do)' }
+];
+
 export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataChanged }) => {
   const [posts, setPosts] = useState<PostRecord[]>([]);
   const [fanpages, setFanpages] = useState<FanpageConfig[]>([]);
@@ -99,8 +105,10 @@ export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataC
   const [scriptModal, setScriptModal] = useState<{ title: string; content: string } | null>(null);
 
   const [checklistPost, setChecklistPost] = useState<PostRecord | null>(null);
-  const [checklistItems, setChecklistItems] = useState<Record<string, boolean>>({});
+  const [checklistItems, setChecklistItems] = useState<Record<string, boolean | 'pass' | 'fail' | 'not_checked' | 'not_applicable'>>({});
+  const [checklistReasons, setChecklistReasons] = useState<Record<string, string>>({});
   const [checklistConflict, setChecklistConflict] = useState(false);
+  const [checklistMatchesSource, setChecklistMatchesSource] = useState(false);
   const [checklistNotes, setChecklistNotes] = useState('');
 
   const [feedbackPost, setFeedbackPost] = useState<PostRecord | null>(null);
@@ -199,8 +207,14 @@ export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataC
 
   const openChecklistModal = (post: PostRecord) => {
     setChecklistPost(post);
-    setChecklistItems({ ...(post.review_checklist?.items ?? {}) });
+    const normalizedItems = Object.fromEntries(Object.entries(post.review_checklist?.items ?? {}).map(([key, value]) => [
+      key,
+      value === true ? 'pass' : value === false ? 'not_checked' : value
+    ]));
+    setChecklistItems(normalizedItems);
+    setChecklistReasons({ ...(post.review_checklist?.item_reasons ?? {}) });
     setChecklistConflict(Boolean(post.review_checklist?.conflict_detected));
+    setChecklistMatchesSource(Boolean(post.review_checklist?.verified_content_matches_source));
     setChecklistNotes(post.review_checklist?.notes ?? '');
   };
 
@@ -209,8 +223,9 @@ export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataC
     try {
       const res = await api.updateReviewChecklist(checklistPost.uid, {
         items: checklistItems,
+        item_reasons: checklistReasons,
         conflict_detected: checklistConflict,
-        verified_content_matches_source: !checklistConflict,
+        verified_content_matches_source: checklistMatchesSource,
         notes: checklistNotes
       });
       if (res.post.v2_status === 'blocked') {
@@ -480,7 +495,7 @@ export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataC
                     </div>
                     <div>
                       <Button size="small" type="link" style={{ padding: 0 }} onClick={() => openChecklistModal(p)}>
-                        Đối chiếu ({Object.values(p.review_checklist?.items ?? {}).filter(Boolean).length}/
+                        Đối chiếu ({Object.values(p.review_checklist?.items ?? {}).filter((value) => value === true || value === 'pass').length}/
                         {Object.keys(p.review_checklist?.items ?? {}).length})
                       </Button>
                     </div>
@@ -763,16 +778,29 @@ export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataC
               showIcon
               message="Lưu ý: HTTP 200 hoặc verified:true trong JSON KHÔNG thay thế đối chiếu nội dung bài viết với nguồn tin thực tế."
             />
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+            <div className="space-y-3">
               {Object.entries(checklistItems).map(([k, val]) => (
-                <Checkbox
-                  key={k}
-                  checked={val}
-                  onChange={(e) => setChecklistItems((prev) => ({ ...prev, [k]: e.target.checked }))}
-                >
-                  {CHECKLIST_LABELS[k] ?? k}
-                </Checkbox>
+                <div key={k} className="grid grid-cols-1 md:grid-cols-[1fr_190px] gap-2 items-center">
+                  <span>{CHECKLIST_LABELS[k] ?? k}</span>
+                  <Select
+                    value={val === true ? 'pass' : val === false ? 'not_checked' : val}
+                    options={CHECKLIST_STATUS_OPTIONS}
+                    onChange={(value) => setChecklistItems((prev) => ({ ...prev, [k]: value }))}
+                  />
+                  {val === 'not_applicable' && (
+                    <Input
+                      className="md:col-span-2"
+                      placeholder="Căn cứ vì sao tiêu chí này không áp dụng"
+                      value={checklistReasons[k] ?? ''}
+                      onChange={(event) => setChecklistReasons((prev) => ({ ...prev, [k]: event.target.value }))}
+                    />
+                  )}
+                </div>
               ))}
+            </div>
+            <div className="border-t border-slate-100 pt-3 flex items-center justify-between">
+              <span className="text-xs font-medium">Nội dung khớp với nguồn/căn cứ đã đối chiếu:</span>
+              <Switch checked={checklistMatchesSource} onChange={setChecklistMatchesSource} />
             </div>
             <div className="border-t border-slate-100 pt-3 flex items-center justify-between">
               <span className="text-xs font-medium text-red-600">Phát hiện nguồn tin mâu thuẫn / không đủ căn cứ (tự chuyển blocked):</span>

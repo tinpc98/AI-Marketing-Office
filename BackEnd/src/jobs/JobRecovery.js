@@ -21,7 +21,7 @@ export async function recoverInterruptedJobs(repository, executionLogService) {
   });
 
   if (recoveredCount > 0) {
-    await repository.saveState({ ...state, jobs: updated });
+    await repository.saveState({ ...state, jobs: updated }, state._revision);
     for (const j of updated) {
       if (j.status === 'interrupted') {
         await executionLogService?.appendJobLog(j.job_id, {

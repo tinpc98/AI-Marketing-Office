@@ -49,7 +49,7 @@ function basePost(overrides = {}) {
     topic: 'football',
     content_type: 'evergreen',
     proposed_at: '2026-12-11T18:00:00+07:00',
-    caption: 'Bình chọn đội hình xuất sắc nhất cuối tuần này!\n\n#BongDa\n\nlắp wifi FPT liên hệ hotline 0342/582.999',
+    caption: 'Bình chọn đội hình xuất sắc nhất cuối tuần này!\n\n#BongDa\n\nlắp wifi FPT liên hệ hotline 0342.582.999',
     source_ids: [],
     status: 'ready_for_review',
     blocked_reason: null,
@@ -84,8 +84,8 @@ test('Rule 1: Rejects missing or duplicate post id', () => {
   const sb = makeSandbox();
   try {
     const { postsPath } = writeRun(sb.outputDir, 'run-01', [
-      basePost({ id: 'p-1', caption: 'Bài một\n\nlắp wifi FPT liên hệ hotline 0342/582.999' }),
-      basePost({ id: 'p-1', caption: 'Bài hai\n\nlắp wifi FPT liên hệ hotline 0342/582.999' })
+      basePost({ id: 'p-1', caption: 'Bài một\n\nlắp wifi FPT liên hệ hotline 0342.582.999' }),
+      basePost({ id: 'p-1', caption: 'Bài hai\n\nlắp wifi FPT liên hệ hotline 0342.582.999' })
     ]);
     const res = validatePosts(postsPath, sb);
     assert.equal(res.ok, false);
@@ -144,8 +144,8 @@ test('Rule 5: Enforces allowed status enum and blocked_reason pairing', () => {
   try {
     const { postsPath } = writeRun(sb.outputDir, 'run-01', [
       basePost({ id: 'p-1', status: 'approved' }),
-      basePost({ id: 'p-2', status: 'blocked', blocked_reason: null, caption: 'Bài hai\n\nlắp wifi FPT liên hệ hotline 0342/582.999' }),
-      basePost({ id: 'p-3', status: 'ready_for_review', blocked_reason: 'Should be null', caption: 'Bài ba\n\nlắp wifi FPT liên hệ hotline 0342/582.999' })
+      basePost({ id: 'p-2', status: 'blocked', blocked_reason: null, caption: 'Bài hai\n\nlắp wifi FPT liên hệ hotline 0342.582.999' }),
+      basePost({ id: 'p-3', status: 'ready_for_review', blocked_reason: 'Should be null', caption: 'Bài ba\n\nlắp wifi FPT liên hệ hotline 0342.582.999' })
     ]);
     const res = validatePosts(postsPath, sb);
     assert.equal(res.ok, false);
@@ -165,7 +165,7 @@ test('Rule 6: Enforces footer by scope (required on football, optional on fpt-in
         id: 'p-1',
         topic: 'fpt-internet',
         content_type: 'promo',
-        caption: 'Internet FPT cho gia đình ổn định mỗi ngày. Liên hệ 0342/582.999 để được tư vấn.'
+        caption: 'Internet FPT cho gia đình ổn định mỗi ngày. Liên hệ 0342.582.999 để được tư vấn.'
       }),
       basePost({
         id: 'p-2',
@@ -189,12 +189,12 @@ test('Rule 7: Enforces fanpage formatting_rules without hardcoding IDs (bold & h
       basePost({
         id: 'p-1',
         page_id: 'fpt-football',
-        caption: '**Tiêu đề in đậm bị cấm**\n\n#BongDa\n\nlắp wifi FPT liên hệ hotline 0342/582.999'
+        caption: '**Tiêu đề in đậm bị cấm**\n\n#BongDa\n\nlắp wifi FPT liên hệ hotline 0342.582.999'
       }),
       basePost({
         id: 'p-2',
         page_id: 'fpt-football',
-        caption: 'Hashtag sai vị trí\n\nlắp wifi FPT liên hệ hotline 0342/582.999\n#BongDa'
+        caption: 'Hashtag sai vị trí\n\nlắp wifi FPT liên hệ hotline 0342.582.999\n#BongDa'
       }),
       basePost({
         id: 'p-3',
@@ -217,13 +217,13 @@ test('Rule 7: Enforces fanpage formatting_rules without hardcoding IDs (bold & h
 test('Rule 8 & 9: Detects duplicate captions within the same run and across previous runs of the same page', () => {
   const sb = makeSandbox();
   try {
-    const captionA = 'Câu hỏi tương tác bóng đá cuối tuần\n\nlắp wifi FPT liên hệ hotline 0342/582.999';
+    const captionA = 'Câu hỏi tương tác bóng đá cuối tuần\n\nlắp wifi FPT liên hệ hotline 0342.582.999';
     writeRun(sb.outputDir, 'run-01', [basePost({ id: 'old-1', caption: captionA })]);
 
     const { postsPath } = writeRun(sb.outputDir, 'run-02', [
-      basePost({ id: 'new-1', caption: '  câu   hỏi tương tác bóng đá cuối tuần \n lắp wifi FPT liên hệ hotline 0342/582.999 ' }),
-      basePost({ id: 'new-2', caption: 'Caption mới hoàn toàn\n\nlắp wifi FPT liên hệ hotline 0342/582.999' }),
-      basePost({ id: 'new-3', caption: 'Caption mới hoàn toàn\n\nlắp wifi FPT liên hệ hotline 0342/582.999' })
+      basePost({ id: 'new-1', caption: '  câu   hỏi tương tác bóng đá cuối tuần \n lắp wifi FPT liên hệ hotline 0342.582.999 ' }),
+      basePost({ id: 'new-2', caption: 'Caption mới hoàn toàn\n\nlắp wifi FPT liên hệ hotline 0342.582.999' }),
+      basePost({ id: 'new-3', caption: 'Caption mới hoàn toàn\n\nlắp wifi FPT liên hệ hotline 0342.582.999' })
     ]);
     const res = validatePosts(postsPath, sb);
     assert.equal(res.ok, false);
@@ -240,13 +240,13 @@ test('Rule 10 & 11: Verifies safe relative paths and real non-empty asset & vide
     const { runDir, postsPath } = writeRun(sb.outputDir, 'run-01', [
       basePost({
         id: 'p-ok',
-        caption: 'Bài hợp lệ có asset và video script\n\nlắp wifi FPT liên hệ hotline 0342/582.999',
+        caption: 'Bài hợp lệ có asset và video script\n\nlắp wifi FPT liên hệ hotline 0342.582.999',
         visual: { kind: 'asset', description: 'Poster SVG', asset_path: 'assets/poster.svg' },
         video_script_path: 'video-scripts/v1.md'
       }),
       basePost({
         id: 'p-missing',
-        caption: 'Bài asset chưa tồn tại\n\nlắp wifi FPT liên hệ hotline 0342/582.999',
+        caption: 'Bài asset chưa tồn tại\n\nlắp wifi FPT liên hệ hotline 0342.582.999',
         visual: { kind: 'asset', description: 'Missing', asset_path: 'assets/missing.png' },
         video_script_path: '../escape.md'
       })
@@ -302,7 +302,7 @@ test('Rule 12 & 13: News posts require verified sources in sources.json or must 
           id: 'news-valid',
           content_type: 'news',
           source_ids: ['src-ok'],
-          caption: 'Tin bóng đá đã kiểm chứng\n\nlắp wifi FPT liên hệ hotline 0342/582.999'
+          caption: 'Tin bóng đá đã kiểm chứng\n\nlắp wifi FPT liên hệ hotline 0342.582.999'
         }),
         basePost({
           id: 'news-blocked-ok',
@@ -317,14 +317,14 @@ test('Rule 12 & 13: News posts require verified sources in sources.json or must 
           content_type: 'news',
           status: 'ready_for_review',
           source_ids: [],
-          caption: 'Tin chưa có nguồn nhưng vẫn ready\n\nlắp wifi FPT liên hệ hotline 0342/582.999'
+          caption: 'Tin chưa có nguồn nhưng vẫn ready\n\nlắp wifi FPT liên hệ hotline 0342.582.999'
         }),
         basePost({
           id: 'news-bad-source-id',
           content_type: 'news',
           status: 'ready_for_review',
           source_ids: ['src-missing', 'src-unverified'],
-          caption: 'Tin trỏ sai nguồn\n\nlắp wifi FPT liên hệ hotline 0342/582.999'
+          caption: 'Tin trỏ sai nguồn\n\nlắp wifi FPT liên hệ hotline 0342.582.999'
         })
       ],
       sources
@@ -377,7 +377,7 @@ test('Rule 7 extension: Rejects caption containing fanpage forbidden_words', () 
         id: 'p-word',
         topic: 'fpt-internet',
         content_type: 'promo',
-        caption: 'Internet gia đình ổn định, cam kết 100% hài lòng. Liên hệ 0342/582.999'
+        caption: 'Internet gia đình ổn định, cam kết 100% hài lòng. Liên hệ 0342.582.999'
       })
     ]);
     const res = validatePosts(postsPath, sb);

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -24,8 +25,25 @@ function makeIsolatedWorkspace() {
   fs.copyFileSync(path.join(REAL_ROOT, 'knowledge', 'templates', 'fanpage.json'), path.join(workspaceRoot, 'knowledge', 'templates', 'fanpage.json'));
   fs.copyFileSync(path.join(REAL_ROOT, 'knowledge', 'fanpages', 'fpt-football.json'), path.join(workspaceRoot, 'knowledge', 'fanpages', 'fpt-football.json'));
   fs.cpSync(path.join(REAL_ROOT, 'output', 'run-20261210-v1'), path.join(workspaceRoot, 'output', 'run-20261210-v1'), { recursive: true });
+  updateFixtureHotline(workspaceRoot);
 
   return { tmp, workspaceRoot, dataDir };
+}
+
+function updateFixtureHotline(workspaceRoot) {
+  const runDir = path.join(workspaceRoot, 'output', 'run-20261210-v1');
+  const postsPath = path.join(runDir, 'posts.json');
+  const posts = JSON.parse(fs.readFileSync(postsPath, 'utf8'));
+  for (const post of posts) {
+    post.caption = post.caption.replaceAll('0342/582.999', '0342.582.999');
+    post.visual.description = post.visual.description.replaceAll('0342/582.999', '0342.582.999');
+  }
+  fs.writeFileSync(postsPath, JSON.stringify(posts, null, 2), 'utf8');
+  const assetsDir = path.join(runDir, 'assets');
+  for (const name of fs.readdirSync(assetsDir).filter((name) => name.endsWith('.html'))) {
+    const assetPath = path.join(assetsDir, name);
+    fs.writeFileSync(assetPath, fs.readFileSync(assetPath, 'utf8').replaceAll('0342/582.999', '0342.582.999'), 'utf8');
+  }
 }
 
 async function startTestServer(sandbox, autoSyncOnStartup = false) {
@@ -107,7 +125,7 @@ test('BackEnd V2 full integration: fanpages, tasks, V1 sync, idempotency, approv
         title: 'Chiến dịch kiểm thử đa fanpage',
         page_ids: ['fpt-football', 'fpt-tech-test'],
         goal: 'Tăng tương tác cuối tuần',
-        topics: ['football', 'technology'],
+        topics_by_page: { 'fpt-football': ['football'], 'fpt-tech-test': ['technology'] },
         post_count: 4,
         date_from: '2026-12-12',
         date_to: '2026-12-13',
@@ -135,7 +153,7 @@ test('BackEnd V2 full integration: fanpages, tasks, V1 sync, idempotency, approv
           topic: 'football',
           content_type: 'news',
           proposed_at: '2026-02-30T10:00:00+07:00',
-          caption: 'Tin không có nguồn\n\nlắp wifi FPT liên hệ hotline 0342/582.999',
+          caption: 'Tin không có nguồn\n\nlắp wifi FPT liên hệ hotline 0342.582.999',
           source_ids: [],
           status: 'ready_for_review',
           blocked_reason: null,
@@ -168,6 +186,34 @@ test('BackEnd V2 full integration: fanpages, tasks, V1 sync, idempotency, approv
 
     // 6. Approve ready_for_review post, then edit caption -> approval MUST be invalidated!
     const targetUid = encodeURIComponent('run-20261210-v1::post-20261210-02');
+    const incompleteApproval = await apiJson(srvObj.baseUrl, `/api/posts/${targetUid}/approve`, { method: 'POST' });
+    assert.equal(incompleteApproval.status, 400);
+    assert.match(incompleteApproval.data.error, /Checklist/);
+    const incompleteBatchApproval = await apiJson(srvObj.baseUrl, '/api/posts/batch-approve', {
+      method: 'POST',
+      body: JSON.stringify({ uids: ['run-20261210-v1::post-20261210-02'] })
+    });
+    assert.equal(incompleteBatchApproval.data.approved.length, 0);
+    assert.match(incompleteBatchApproval.data.skipped[0].reason, /checklist/i);
+
+    const mediaForTarget = postsList.data.posts.find((post) => post.uid === 'run-20261210-v1::post-20261210-02').effective_media;
+    const rightsUpdated = await apiJson(srvObj.baseUrl, `/api/media/${encodeURIComponent(mediaForTarget.id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ rights_status: 'verified' })
+    });
+    assert.equal(rightsUpdated.data.media.rights_status, 'verified');
+
+    const checklist = await apiJson(srvObj.baseUrl, `/api/posts/${targetUid}/review-checklist`, {
+      method: 'POST',
+      body: JSON.stringify({
+        category: 'evergreen',
+        conflict_detected: false,
+        verified_content_matches_source: true,
+        items: { brand_tone: 'pass', formatting_and_footer: 'pass', asset_rights: 'pass' }
+      })
+    });
+    assert.equal(checklist.status, 200);
+
     const approveRes = await apiJson(srvObj.baseUrl, `/api/posts/${targetUid}/approve`, { method: 'POST' });
     assert.equal(approveRes.status, 200);
     assert.equal(approveRes.data.post.v2_status, 'approved');
@@ -175,7 +221,7 @@ test('BackEnd V2 full integration: fanpages, tasks, V1 sync, idempotency, approv
     const editAfterApprove = await apiJson(srvObj.baseUrl, `/api/posts/${targetUid}`, {
       method: 'PATCH',
       body: JSON.stringify({
-        edited_caption: 'Caption đã chỉnh sửa nhẹ sau khi duyệt!\n\n#BongDa\n\nlắp wifi FPT liên hệ hotline 0342/582.999'
+        edited_caption: 'Caption đã chỉnh sửa nhẹ sau khi duyệt!\n\n#BongDa\n\nlắp wifi FPT liên hệ hotline 0342.582.999'
       })
     });
     assert.equal(editAfterApprove.status, 200);
@@ -195,6 +241,18 @@ test('BackEnd V2 full integration: fanpages, tasks, V1 sync, idempotency, approv
     const reApproveOk = await apiJson(srvObj.baseUrl, `/api/posts/${targetUid}/approve`, { method: 'POST' });
     assert.equal(reApproveOk.status, 200);
     assert.equal(reApproveOk.data.post.v2_status, 'approved');
+
+    const imagePath = path.join(sb.workspaceRoot, 'output', reApproveOk.data.post.effective_media.relative_path);
+    const changedImageBytes = fs.readFileSync(imagePath);
+    changedImageBytes[changedImageBytes.length - 1] ^= 0xff;
+    fs.writeFileSync(imagePath, changedImageBytes);
+    const scheduleAfterMediaChange = await apiJson(srvObj.baseUrl, `/api/posts/${targetUid}/schedule`, {
+      method: 'PATCH',
+      body: JSON.stringify({ scheduled_at: '2026-12-15T12:00:00+07:00' })
+    });
+    assert.equal(scheduleAfterMediaChange.status, 409);
+    assert.equal(scheduleAfterMediaChange.data.post.v2_status, 'revision_requested');
+    assert.equal(scheduleAfterMediaChange.data.post.approved_hash, null);
 
     // V1 posts.json must still remain completely untouched!
     const v1Raw = JSON.parse(fs.readFileSync(path.join(sb.workspaceRoot, 'output', 'run-20261210-v1', 'posts.json'), 'utf8'));
@@ -246,13 +304,36 @@ test('BackEnd V2 full integration: fanpages, tasks, V1 sync, idempotency, approv
     assert.equal(traversalRes2.status, 403);
 
     // Upload a real test asset into uploads/
-    const form = new FormData();
-    form.append('file', new Blob([new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])], { type: 'image/png' }), 'test-logo.png');
-    form.append('category', 'logo');
-    form.append('page_id', 'fpt-tech-test');
-    form.append('rights_status', 'verified');
-    const uploadRes = await fetch(`${srvObj.baseUrl}/api/media/upload`, { method: 'POST', body: form });
+    const pngBytes = fs.readFileSync(path.join(sb.workspaceRoot, 'output', 'run-20261210-v1', 'assets', 'post-20261210-01.png'));
+    const validForm = new FormData();
+    validForm.append('file', new Blob([pngBytes], { type: 'image/png' }), 'test-logo.png');
+    validForm.append('category', 'logo');
+    validForm.append('page_id', 'fpt-tech-test');
+    validForm.append('rights_status', 'verified');
+    const uploadRes = await fetch(`${srvObj.baseUrl}/api/media/upload`, { method: 'POST', body: validForm });
     assert.equal(uploadRes.status, 201);
+
+    const invalidForm = new FormData();
+    invalidForm.append('file', new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'image/png' }), 'fake.png');
+    const invalidUploadRes = await fetch(`${srvObj.baseUrl}/api/media/upload`, { method: 'POST', body: invalidForm });
+    assert.equal(invalidUploadRes.status, 415);
+
+    const evilOriginRes = await fetch(`${srvObj.baseUrl}/api/health`, { headers: { Origin: 'https://example.invalid' } });
+    assert.equal(evilOriginRes.status, 403);
+    const evilHostStatus = await new Promise((resolve, reject) => {
+      const req = http.request({
+        hostname: '127.0.0.1',
+        port: srvObj.server.address().port,
+        path: '/api/health',
+        headers: { Host: 'rebind.example.invalid' }
+      }, (res) => {
+        res.resume();
+        res.on('end', () => resolve(res.statusCode));
+      });
+      req.on('error', reject);
+      req.end();
+    });
+    assert.equal(evilHostStatus, 403);
 
     // 9. Calendar reschedule & conflict detection
     const schedRes = await apiJson(srvObj.baseUrl, `/api/posts/${encodeURIComponent('run-20261210-v1::post-20261210-01')}/schedule`, {
@@ -269,7 +350,8 @@ test('BackEnd V2 full integration: fanpages, tasks, V1 sync, idempotency, approv
     srvObj = await startTestServer(sb);
     const afterRestartPosts = await apiJson(srvObj.baseUrl, '/api/posts');
     const restartedPost2 = afterRestartPosts.data.posts.find((p) => p.uid === 'run-20261210-v1::post-20261210-02');
-    assert.equal(restartedPost2.v2_status, 'approved');
+    assert.equal(restartedPost2.v2_status, 'revision_requested');
+    assert.equal(restartedPost2.approved_hash, null);
     assert.ok(restartedPost2.edited_caption.includes('Caption đã chỉnh sửa'));
 
     const afterRestartTasks = await apiJson(srvObj.baseUrl, '/api/tasks');

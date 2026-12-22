@@ -15,11 +15,85 @@ export function sha256Json(value) {
   return crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
-export function computeEffectiveContentHash(post) {
+function sha256File(fullPath) {
+  try {
+    return crypto.createHash('sha256').update(fs.readFileSync(fullPath)).digest('hex');
+  } catch {
+    return null;
+  }
+}
+
+function resolveHashFile(baseDir, relativePath) {
+  if (!baseDir || typeof relativePath !== 'string' || !relativePath || path.isAbsolute(relativePath)) return null;
+  const normalized = relativePath.replace(/\\/g, '/');
+  if (normalized.split('/').some((part) => part === '..' || part === '') || /^[A-Za-z]:/.test(normalized)) return null;
+  const candidate = path.resolve(baseDir, normalized);
+  const rel = path.relative(path.resolve(baseDir), candidate);
+  if (rel.startsWith('..') || path.isAbsolute(rel) || !fs.existsSync(candidate)) return null;
+  try {
+    const realBase = fs.realpathSync(baseDir);
+    const realCandidate = fs.realpathSync(candidate);
+    const realRel = path.relative(realBase, realCandidate);
+    if (realRel.startsWith('..') || path.isAbsolute(realRel) || !fs.statSync(realCandidate).isFile()) return null;
+    return realCandidate;
+  } catch {
+    return null;
+  }
+}
+
+function getMediaSnapshot(post, { workspaceRoot, dataDir, mediaList = [] } = {}) {
+  const snapshots = [];
+  const override = post.override_asset_id ? mediaList.find((item) => item.id === post.override_asset_id) : null;
+  if (post.override_asset_id && !override) {
+    return [{ id: post.override_asset_id, missing: true, content_sha256: null }];
+  }
+
+  if (override) {
+    const rootDir = override.storage_root === 'uploads' ? path.join(dataDir ?? '', 'uploads') : path.join(workspaceRoot ?? '', 'output');
+    const filePath = resolveHashFile(rootDir, override.relative_path);
+    snapshots.push({
+      id: override.id,
+      relative_path: override.relative_path,
+      format_type: override.format_type,
+      content_sha256: filePath ? sha256File(filePath) : null,
+      missing: !filePath
+    });
+  } else if (post.v1_visual?.asset_path) {
+    const rel = path.posix.join(post.run_id ?? '', post.v1_visual.asset_path.replace(/\\/g, '/'));
+    const filePath = resolveHashFile(path.join(workspaceRoot ?? '', 'output'), rel);
+    snapshots.push({
+      id: null,
+      relative_path: rel,
+      format_type: path.extname(rel).slice(1).toLowerCase(),
+      content_sha256: filePath ? sha256File(filePath) : null,
+      missing: !filePath
+    });
+  }
+
+  if (post.v1_video_script_path) {
+    const rel = path.posix.join(post.run_id ?? '', post.v1_video_script_path.replace(/\\/g, '/'));
+    const filePath = resolveHashFile(path.join(workspaceRoot ?? '', 'output'), rel);
+    snapshots.push({
+      id: null,
+      relative_path: rel,
+      format_type: path.extname(rel).slice(1).toLowerCase(),
+      content_sha256: filePath ? sha256File(filePath) : null,
+      missing: !filePath
+    });
+  }
+  return snapshots;
+}
+
+export function computeEffectiveContentHash(post, options = {}) {
   const effectiveCaption = post.edited_caption !== null && post.edited_caption !== undefined ? post.edited_caption : post.original_caption;
-  const effectiveAsset = post.override_asset_path ?? post.v1_visual?.asset_path ?? null;
-  const effectiveVideo = post.v1_video_script_path ?? null;
-  return sha256Json({ effectiveCaption, effectiveAsset, effectiveVideo });
+  const media = getMediaSnapshot(post, options);
+  return sha256Json({
+    caption: effectiveCaption,
+    page_id: post.page_id,
+    content_type: post.content_type,
+    version: post.version ?? 1,
+    media
+  });
 }
 
 function readOptionalText(filePath) {
@@ -56,6 +130,41 @@ function extractTaskIdFromRun(briefMd, activityEvents) {
     }
   }
   return null;
+}
+
+function validateRunAgainstTask(task, { runId, linkedTaskId, posts }) {
+  const issues = [];
+  if (task.run_id !== runId) issues.push(`Run ID ${runId} không khớp Run ID được giao ${task.run_id}.`);
+  if (!linkedTaskId || task.task_id !== linkedTaskId) issues.push('Task ID trong brief/nhật ký không khớp nhiệm vụ được giao.');
+  const requestedPages = new Set(task.page_ids ?? []);
+  const actualPages = new Set(posts.map((post) => post.page_id));
+  if (requestedPages.size !== actualPages.size || [...actualPages].some((id) => !requestedPages.has(id))) {
+    issues.push('Fanpage đích không khớp phạm vi nhiệm vụ.');
+  }
+  if (posts.length !== Number(task.post_count)) {
+    issues.push(`Số bài đầu ra ${posts.length} không khớp ${task.post_count} bài được yêu cầu.`);
+  }
+  const start = task.date_from;
+  const end = task.date_to;
+  if (posts.some((post) => {
+    const date = String(post.proposed_at ?? '').slice(0, 10);
+    return date < start || date > end;
+  })) issues.push('Có bài nằm ngoài phạm vi ngày của nhiệm vụ.');
+  if (posts.some((post) => {
+    const topics = new Set(task.topics_by_page?.[post.page_id] ?? task.topics ?? []);
+    return !topics.has(post.topic);
+  })) issues.push('Có bài dùng chủ đề ngoài danh sách nhiệm vụ của Fanpage.');
+  if (posts.some((post) => post.status === 'blocked')) issues.push('Có bài bị blocked nên nhiệm vụ chưa hoàn thành toàn bộ.');
+
+  for (const format of task.formats ?? []) {
+    if (format === 'poster' && posts.some((post) => !post.visual || post.visual.kind === 'none')) {
+      issues.push('Thiếu poster/visual cho ít nhất một bài theo yêu cầu.');
+    }
+    if (format === 'video_script' && posts.some((post) => !post.video_script_path)) {
+      issues.push('Thiếu kịch bản video cho ít nhất một bài theo yêu cầu.');
+    }
+  }
+  return issues;
 }
 
 function listRunMediaFiles(runDir, runId, posts) {
@@ -163,7 +272,9 @@ export async function syncV1ToRepository({ workspaceRoot, repository }) {
     media_added: 0,
     media_updated: 0,
     activity_events_synced: 0,
-    tasks_completed: []
+    historical_runs_reused: [],
+    tasks_completed: [],
+    tasks_partially_completed: []
   };
 
   if (!fs.existsSync(outputDir)) {
@@ -200,18 +311,46 @@ export async function syncV1ToRepository({ workspaceRoot, repository }) {
     }
 
     const runErrors = [];
-    let postsValidation;
+    let rawPosts = [];
     try {
-      postsValidation = validatePosts(postsPath, {
-        rootDir: workspaceRoot,
-        fanpagesDir,
-        topicsPath,
-        outputDir,
-        sourcesPath
-      });
-      if (!postsValidation.ok) runErrors.push(...postsValidation.errors);
+      rawPosts = JSON.parse(fs.readFileSync(postsPath, 'utf8'));
+      if (!Array.isArray(rawPosts)) runErrors.push('posts.json: nội dung gốc phải là mảng bài viết.');
     } catch (err) {
       runErrors.push(`posts.json: ${err.message}`);
+    }
+
+    const previousPosts = state.posts.filter((post) => post.run_id === runId);
+    const knownHistoricalSnapshot = existingRunById.has(runId)
+      && previousPosts.length === rawPosts.length
+      && rawPosts.every((post) => {
+        const previous = existingPostByUid.get(`${runId}::${post.id}`);
+        if (!previous) return false;
+        return previous.v1_snapshot_hash === sha256Json({
+          caption: post.caption,
+          visual: post.visual,
+          video_script_path: post.video_script_path,
+          status: post.status,
+          blocked_reason: post.blocked_reason
+        });
+      });
+
+    let postsValidation;
+    if (knownHistoricalSnapshot) {
+      postsValidation = { ok: true, errors: [] };
+      report.historical_runs_reused.push(runId);
+    } else if (runErrors.length === 0) {
+      try {
+        postsValidation = validatePosts(postsPath, {
+          rootDir: workspaceRoot,
+          fanpagesDir,
+          topicsPath,
+          outputDir,
+          sourcesPath
+        });
+        if (!postsValidation.ok) runErrors.push(...postsValidation.errors);
+      } catch (err) {
+        runErrors.push(`posts.json: ${err.message}`);
+      }
     }
 
     let sourcesData = [];
@@ -251,7 +390,6 @@ export async function syncV1ToRepository({ workspaceRoot, repository }) {
       continue;
     }
 
-    const rawPosts = JSON.parse(fs.readFileSync(postsPath, 'utf8'));
     const briefMd = readOptionalText(path.join(runPath, 'brief.md'));
     const researchMd = readOptionalText(path.join(runPath, 'research.md'));
     const calendarMd = readOptionalText(path.join(runPath, 'calendar.md'));
@@ -410,41 +548,36 @@ export async function syncV1ToRepository({ workspaceRoot, repository }) {
     ];
     report.activity_events_synced += activityLines.length;
 
-    // Link verified output back to matching V2 Task & Job if one matches by task_id or run_id
-    for (let i = 0; i < nextTasks.length; i++) {
-      const task = nextTasks[i];
-      if ((linkedTaskId && task.task_id === linkedTaskId) || task.run_id === runId) {
-        if (task.status !== 'completed') {
-          nextTasks[i] = {
-            ...task,
-            status: 'completed',
-            latest_job_status: 'completed',
-            linked_run_id: runId,
-            completed_at: report.synced_at,
-            validated_post_count: rawPosts.length
-          };
-          report.tasks_completed.push(task.task_id);
-        } else {
-          nextTasks[i] = {
-            ...task,
-            latest_job_status: 'completed',
-            linked_run_id: runId,
-            validated_post_count: rawPosts.length
-          };
-        }
-      }
-    }
+    // Only reconcile a generated run when every identity and requested dimension agrees.
+    const matchingTaskIndex = nextTasks.findIndex((task) => task.task_id === linkedTaskId);
+    if (matchingTaskIndex >= 0) {
+      const task = nextTasks[matchingTaskIndex];
+      const hasCancelledJob = nextJobs.some((job) => job.task_id === task.task_id && job.status === 'cancelled');
+      if (task.status !== 'cancelled' && !hasCancelledJob) {
+        const taskIssues = validateRunAgainstTask(task, { runId, linkedTaskId, posts: rawPosts });
+        const isComplete = taskIssues.length === 0;
+        nextTasks[matchingTaskIndex] = {
+          ...task,
+          status: isComplete ? 'completed' : 'partially_completed',
+          latest_job_status: isComplete ? 'completed' : 'partially_completed',
+          linked_run_id: runId,
+          completed_at: isComplete ? report.synced_at : null,
+          validated_post_count: rawPosts.filter((post) => post.status !== 'blocked').length,
+          blocked_post_count: rawPosts.filter((post) => post.status === 'blocked').length,
+          reconciliation_issues: taskIssues
+        };
+        if (isComplete) report.tasks_completed.push(task.task_id);
+        else report.tasks_partially_completed.push({ task_id: task.task_id, run_id: runId, issues: taskIssues });
 
-    for (let i = 0; i < nextJobs.length; i++) {
-      const job = nextJobs[i];
-      if ((linkedTaskId && job.task_id === linkedTaskId) || job.run_id === runId) {
-        if (job.status !== 'completed') {
+        for (let i = 0; i < nextJobs.length; i++) {
+          const job = nextJobs[i];
+          if (job.task_id !== task.task_id || job.run_id !== runId || job.status === 'cancelled') continue;
           nextJobs[i] = {
             ...job,
-            status: 'completed',
+            status: isComplete ? 'completed' : 'partially_completed',
             finished_at: report.synced_at,
-            error: null,
-            error_code: null
+            error: isComplete ? null : taskIssues.join('; '),
+            error_code: isComplete ? null : 'TASK_OUTPUT_PARTIAL'
           };
         }
       }

@@ -14,7 +14,8 @@ export class TaskDispatcher {
     const pageLines = job.page_ids.map((pid) => {
       const fp = fanpagesMap.get(pid);
       const label = fp ? `${fp.name} (knowledge/fanpages/${pid}.json)` : `knowledge/fanpages/${pid}.json`;
-      return `- \`${pid}\`: ${label}`;
+      const pageTopics = job.topics_by_page?.[pid] ?? job.topics ?? [];
+      return `- \`${pid}\`: ${label}; chủ đề được phép: ${pageTopics.join(', ')}`;
     });
 
     const sampleSnippets = [];
@@ -91,9 +92,12 @@ export class TaskDispatcher {
    */
   prepareSandboxWorkspace(job, briefMarkdown) {
     fs.mkdirSync(this.sandboxesRoot, { recursive: true });
-    const sandboxDir = path.join(this.sandboxesRoot, job.job_id);
-    if (fs.existsSync(sandboxDir)) {
-      fs.rmSync(sandboxDir, { recursive: true, force: true });
+    const baseSandboxDir = path.join(this.sandboxesRoot, job.job_id);
+    let sandboxDir = baseSandboxDir;
+    let attempt = 1;
+    while (fs.existsSync(sandboxDir)) {
+      attempt += 1;
+      sandboxDir = `${baseSandboxDir}-attempt-${attempt}`;
     }
     fs.mkdirSync(sandboxDir, { recursive: true });
 

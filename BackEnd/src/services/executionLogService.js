@@ -7,8 +7,6 @@ export class ExecutionLogService extends EventEmitter {
   }
 
   async appendJobLog(jobId, entry) {
-    const state = await this.repository.getState();
-    const logs = state.execution_logs ?? [];
     const record = {
       id: `log-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       timestamp: new Date().toISOString(),
@@ -16,10 +14,10 @@ export class ExecutionLogService extends EventEmitter {
       level: entry.level ?? 'info',
       message: entry.message
     };
-    logs.push(record);
-    // Cap stored execution logs safely
-    const trimmed = logs.length > 500 ? logs.slice(-500) : logs;
-    await this.repository.saveState({ ...state, execution_logs: trimmed });
+    await this.repository.updateState((state) => {
+      const nextLogs = [...(state.execution_logs ?? []), record];
+      state.execution_logs = nextLogs.length > 500 ? nextLogs.slice(-500) : nextLogs;
+    });
     this.emit('event', { type: 'execution_log', payload: record });
     return record;
   }

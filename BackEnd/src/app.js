@@ -30,6 +30,8 @@ import {
 import { validateSingleEffectivePost } from './services/postRulesHelper.js';
 import { createAIExecutionService } from './services/aiExecutionService.js';
 import { analyzePostDuplicates } from './services/dedupService.js';
+import { getReviewChecklistIssues } from './services/reviewChecklist.js';
+import { validateCampaign, validateMarketingTask } from './services/taskValidation.js';
 
 function readPngDimensions(filePath) {
   try {
@@ -44,11 +46,52 @@ function readPngDimensions(filePath) {
   }
 }
 
+function validateUploadedMediaFile(filePath, ext) {
+  const stat = fs.statSync(filePath);
+  if (!stat.isFile() || stat.size <= 0) return 'Tệp tải lên rỗng hoặc không phải tệp thường.';
+  const header = Buffer.alloc(32);
+  const fd = fs.openSync(filePath, 'r');
+  let bytesRead;
+  try {
+    bytesRead = fs.readSync(fd, header, 0, header.length, 0);
+  } finally {
+    fs.closeSync(fd);
+  }
+
+  if (ext === '.png' && (bytesRead < 24 || header.toString('hex', 0, 8) !== '89504e470d0a1a0a' || !readPngDimensions(filePath))) {
+    return 'Nội dung tệp không phải PNG hợp lệ.';
+  }
+  if (['.jpg', '.jpeg'].includes(ext) && (bytesRead < 3 || header[0] !== 0xff || header[1] !== 0xd8 || header[2] !== 0xff)) {
+    return 'Nội dung tệp không phải JPEG hợp lệ.';
+  }
+  if (ext === '.webp' && (bytesRead < 12 || header.toString('ascii', 0, 4) !== 'RIFF' || header.toString('ascii', 8, 12) !== 'WEBP')) {
+    return 'Nội dung tệp không phải WebP hợp lệ.';
+  }
+  if (ext === '.mp4' && (bytesRead < 12 || header.toString('ascii', 4, 8) !== 'ftyp')) {
+    return 'Nội dung tệp không phải MP4 hợp lệ.';
+  }
+  if (ext === '.webm' && (bytesRead < 4 || header.toString('hex', 0, 4) !== '1a45dfa3')) {
+    return 'Nội dung tệp không phải WebM hợp lệ.';
+  }
+  if (ext === '.svg') {
+    const svg = fs.readFileSync(filePath, 'utf8');
+    if (!/^\uFEFF?\s*(?:<\?xml[^>]*>\s*)?<svg\b/i.test(svg)) return 'Nội dung tệp không phải SVG hợp lệ.';
+    if (/<script\b|<foreignObject\b|\son[a-z]+\s*=|(?:href|src)\s*=\s*["']\s*(?:javascript:|data:|https?:|\/\/)/i.test(svg)) {
+      return 'SVG chứa script hoặc tài nguyên ngoài; tệp bị từ chối.';
+    }
+  }
+  if (ext === '.md') {
+    const sample = fs.readFileSync(filePath).subarray(0, Math.min(stat.size, 4096));
+    if (sample.includes(0)) return 'Tệp Markdown chứa byte nhị phân không hợp lệ.';
+  }
+  return null;
+}
+
 function defaultReviewChecklist(post) {
   if (post.review_checklist) return post.review_checklist;
-  if (post.topic === 'football' && post.content_type === 'news') {
+  if (post.content_type === 'news') {
     return {
-      category: 'football_news',
+      category: post.topic === 'football' ? 'football_news' : 'news',
       conflict_detected: false,
       verified_content_matches_source: false,
       notes: '',
@@ -143,6 +186,37 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
   });
 
   const app = express();
+  app.disable('x-powered-by');
+  app.use((req, res, next) => {
+    const host = String(req.headers.host ?? '').toLowerCase();
+    let hostname = '';
+    try {
+      hostname = new URL(`http://${host}`).hostname;
+    } catch {
+      return res.status(400).json({ error: 'Host header không hợp lệ.' });
+    }
+    if (!['localhost', '127.0.0.1', '[::1]', '::1'].includes(hostname)) {
+      return res.status(403).json({ error: 'Backend chỉ nhận yêu cầu qua localhost.' });
+    }
+
+    const origin = req.headers.origin;
+    if (origin) {
+      let originUrl;
+      try {
+        originUrl = new URL(origin);
+      } catch {
+        return res.status(403).json({ error: 'Origin không hợp lệ.' });
+      }
+      if (originUrl.protocol !== 'http:' || !['localhost', '127.0.0.1', '[::1]'].includes(originUrl.hostname)) {
+        return res.status(403).json({ error: 'Origin ngoài ứng dụng cục bộ bị từ chối.' });
+      }
+    }
+
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-site');
+    next();
+  });
   app.use(
     cors({
       origin: [/^http:\/\/localhost(:\d+)?$/, /^http:\/\/127\.0\.0\.1(:\d+)?$/]
@@ -173,6 +247,11 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
   });
 
   const asyncHandler = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+  const taskValidationContext = () => ({
+    fanpages: readAllFanpageFiles(resolvedRoot).map((file) => file.data),
+    topics: readTopics(resolvedRoot),
+    providers: new Set(aiExec.providers.keys())
+  });
 
   app.get(
     '/api/health',
@@ -293,6 +372,7 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
         page_ids,
         goal,
         topics,
+        topics_by_page,
         post_count,
         date_from,
         date_to,
@@ -306,29 +386,34 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
       } = req.body ?? {};
 
       if (!title || !String(title).trim()) return res.status(400).json({ error: 'Tên nhiệm vụ là bắt buộc' });
-      if (!Array.isArray(page_ids) || page_ids.length === 0) return res.status(400).json({ error: 'Phải chọn ít nhất 1 Fanpage' });
       if (!goal || !String(goal).trim()) return res.status(400).json({ error: 'Mục tiêu Marketing là bắt buộc' });
-
-      const fanpagesMap = new Map(readAllFanpageFiles(resolvedRoot).map((f) => [f.data.id, f.data]));
-      for (const pid of page_ids) {
-        if (!fanpagesMap.has(pid)) return res.status(400).json({ error: `Fanpage "${pid}" không tồn tại` });
-      }
-
-      const result = await aiExec.orchestrator.createSingleOrChatTask({
+      const defaultDate = nowVietnamIso().slice(0, 10);
+      const taskInput = {
         title: String(title).trim(),
         page_ids,
         goal: String(goal).trim(),
-        topics: Array.isArray(topics) && topics.length > 0 ? topics : ['football'],
-        post_count: Number(post_count || 3),
-        date_from,
-        date_to,
+        topics: topics_by_page ? undefined : Array.isArray(topics) && topics.length > 0 ? topics : ['football'],
+        topics_by_page,
+        post_count: post_count === undefined ? 3 : post_count,
+        date_from: date_from || defaultDate,
+        date_to: date_to || date_from || defaultDate,
+        formats,
+        provider_id: provider_id || 'manual_antigravity'
+      };
+      const errors = validateMarketingTask(taskInput, taskValidationContext());
+      if (errors.length > 0) return res.status(400).json({ error: errors.join('; '), errors });
+
+      const result = await aiExec.orchestrator.createSingleOrChatTask({
+        ...taskInput,
+        page_ids,
+        post_count: Number(taskInput.post_count),
         formats,
         visual_requirement,
         video_requirement,
         writing_style,
         extra_notes,
         attachments,
-        provider_id
+        provider_id: taskInput.provider_id
       });
       return res.status(201).json(result);
     })
@@ -396,6 +481,7 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
         request_text,
         page_ids,
         topics,
+        topics_by_page,
         post_count,
         date_from,
         date_to,
@@ -415,27 +501,33 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
         return res.status(400).json({ error: 'Vui lòng chọn ít nhất 1 Fanpage thực hiện' });
       }
 
-      const fanpagesMap = new Map(readAllFanpageFiles(resolvedRoot).map((f) => [f.data.id, f.data]));
-      for (const pid of page_ids) {
-        if (!fanpagesMap.has(pid)) return res.status(400).json({ error: `Fanpage "${pid}" không tồn tại` });
-      }
-
       const cleanText = String(request_text).trim();
-      const { task, job } = await aiExec.orchestrator.createSingleOrChatTask({
+      const defaultDate = nowVietnamIso().slice(0, 10);
+      const taskInput = {
         title: cleanText.slice(0, 80),
         page_ids,
         goal: cleanText,
-        topics: Array.isArray(topics) && topics.length > 0 ? topics : ['football'],
-        post_count: Number(post_count || 3),
-        date_from,
-        date_to,
+        topics: topics_by_page ? undefined : Array.isArray(topics) && topics.length > 0 ? topics : ['football'],
+        topics_by_page,
+        post_count: post_count === undefined ? 3 : post_count,
+        date_from: date_from || defaultDate,
+        date_to: date_to || date_from || defaultDate,
+        formats,
+        provider_id: provider_id || 'manual_antigravity'
+      };
+      const errors = validateMarketingTask(taskInput, taskValidationContext());
+      if (errors.length > 0) return res.status(400).json({ error: errors.join('; '), errors });
+
+      const { task, job } = await aiExec.orchestrator.createSingleOrChatTask({
+        ...taskInput,
+        post_count: Number(taskInput.post_count),
         formats,
         visual_requirement,
         video_requirement,
         writing_style,
         extra_notes: cleanText,
         attachments: Array.isArray(attachments) ? attachments : [],
-        provider_id: provider_id || 'manual_antigravity'
+        provider_id: taskInput.provider_id
       });
 
       let finalJob = job;
@@ -482,31 +574,37 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
         max_posts_per_batch
       } = req.body ?? {};
 
-      if (!title || !String(title).trim()) return res.status(400).json({ error: 'Tên chiến dịch là bắt buộc' });
-      if (!Array.isArray(page_ids) || page_ids.length === 0) return res.status(400).json({ error: 'Chọn ít nhất 1 Fanpage' });
-      if (!Number.isInteger(Number(posts_per_day)) || Number(posts_per_day) < 1) {
-        return res.status(400).json({ error: 'Số bài/ngày phải >= 1' });
-      }
-      if (!Number.isInteger(Number(days)) || Number(days) < 1) {
-        return res.status(400).json({ error: 'Số ngày phải >= 1' });
-      }
+      const taskContext = taskValidationContext();
+      const campaignInput = {
+        title,
+        page_ids,
+        posts_per_day,
+        days,
+        date_from: date_from || nowVietnamIso().slice(0, 10),
+        content_mix,
+        provider_id: provider_id || 'manual_antigravity',
+        max_posts_per_batch
+      };
+      const errors = validateCampaign(campaignInput, taskContext);
+      if (errors.length > 0) return res.status(400).json({ error: errors.join('; '), errors });
 
-      const fanpagesMap = new Map(readAllFanpageFiles(resolvedRoot).map((f) => [f.data.id, f.data]));
-      for (const pid of page_ids) {
-        if (!fanpagesMap.has(pid)) return res.status(400).json({ error: `Fanpage "${pid}" không tồn tại` });
-      }
+      const topicsByPage = Object.fromEntries(taskContext.fanpages.map((page) => [
+        page.id,
+        (page.topics ?? []).map((topic) => (typeof topic === 'string' ? topic : topic.code))
+      ]));
 
       const plan = await aiExec.orchestrator.createBatchCampaignPlan({
         title: String(title).trim(),
         page_ids,
         posts_per_day: Number(posts_per_day),
         days: Number(days),
-        date_from: date_from || nowVietnamIso().slice(0, 10),
+        date_from: campaignInput.date_from,
         content_mix,
         visual_requirement,
         video_requirement,
         provider_id: provider_id || 'manual_antigravity',
-        max_posts_per_batch: max_posts_per_batch ?? 3
+        max_posts_per_batch: max_posts_per_batch ?? 3,
+        topics_by_page: topicsByPage
       });
 
       return res.status(201).json(plan);
@@ -523,7 +621,7 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
     }
     const sampleCsv = [
       'id,name,name_verified,group,status,facebook_url,topics,hotline,primary_color,secondary_color,forbid_markdown_bold,footer_text,footer_scope,voice',
-      'fanpage-mau-01,"Fanpage Mẫu 01",false,"Bóng đá",active,"","football;fpt-internet","0342/582.999","#F37021","#FFFFFF",true,"lắp wifi FPT liên hệ hotline 0342/582.999","football","Tiếng Việt tự nhiên"'
+      'fanpage-mau-01,"Fanpage Mẫu 01",false,"Bóng đá",active,"","football;fpt-internet","0342.582.999","#F37021","#FFFFFF",true,"lắp wifi FPT liên hệ hotline 0342.582.999","football","Tiếng Việt tự nhiên"'
     ].join('\n');
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', 'attachment; filename="fanpages-template.csv"');
@@ -828,6 +926,7 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
         page_ids,
         goal,
         topics,
+        topics_by_page,
         post_count,
         date_from,
         date_to,
@@ -839,47 +938,36 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
         provider_id
       } = req.body ?? {};
 
-      const errors = [];
-      if (!title || !String(title).trim()) errors.push('Tên nhiệm vụ là bắt buộc');
-      if (!Array.isArray(page_ids) || page_ids.length === 0) errors.push('Phải chọn ít nhất 1 Fanpage');
-      if (!goal || !String(goal).trim()) errors.push('Mục tiêu Marketing là bắt buộc');
-      if (!Array.isArray(topics) || topics.length === 0) errors.push('Phải chọn ít nhất 1 chủ đề');
-      if (!Number.isInteger(Number(post_count)) || Number(post_count) < 1) {
-        errors.push('Số lượng bài viết phải là số nguyên >= 1');
-      }
-
-      const fanpagesMap = new Map(readAllFanpageFiles(resolvedRoot).map((f) => [f.data.id, f.data]));
-      if (Array.isArray(page_ids)) {
-        for (const pid of page_ids) {
-          if (!fanpagesMap.has(pid)) errors.push(`Fanpage "${pid}" không tồn tại`);
-        }
-      }
-
-      const validTopics = new Set(readTopics(resolvedRoot).map((t) => t.code));
-      if (Array.isArray(topics)) {
-        for (const t of topics) {
-          if (validTopics.size > 0 && !validTopics.has(t)) errors.push(`Mã chủ đề "${t}" không hợp lệ`);
-        }
-      }
+      const defaultDate = nowVietnamIso().slice(0, 10);
+      const taskInput = {
+        title,
+        page_ids,
+        goal,
+        topics,
+        topics_by_page,
+        post_count,
+        date_from: date_from || defaultDate,
+        date_to: date_to || date_from || defaultDate,
+        formats,
+        provider_id: provider_id || 'manual_antigravity'
+      };
+      const errors = validateMarketingTask(taskInput, taskValidationContext());
 
       if (errors.length > 0) {
         return res.status(400).json({ error: errors.join('; '), errors });
       }
 
       const { task, job } = await aiExec.orchestrator.createSingleOrChatTask({
+        ...taskInput,
         title: String(title).trim(),
-        page_ids,
         goal: String(goal).trim(),
-        topics,
         post_count: Number(post_count),
-        date_from,
-        date_to,
         formats,
         visual_requirement,
         video_requirement,
         writing_style,
         extra_notes,
-        provider_id: provider_id || 'manual_antigravity'
+        provider_id: taskInput.provider_id
       });
       return res.status(201).json({ task, job });
     })
@@ -964,14 +1052,17 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
           skipped.push({ uid, post_id: post.post_id, reason: `Trạng thái hiện tại "${post.v2_status}" không đủ điều kiện duyệt` });
           continue;
         }
-        if (post.review_checklist?.conflict_detected) {
-          skipped.push({ uid, post_id: post.post_id, reason: 'Kiểm duyệt viên đánh dấu nguồn tin có mâu thuẫn' });
+        const checklistIssues = getReviewChecklistIssues(post, state.media);
+        if (checklistIssues.length > 0) {
+          skipped.push({ uid, post_id: post.post_id, reason: checklistIssues.join('; ') });
           continue;
         }
         const validation = validateSingleEffectivePost({
           workspaceRoot: resolvedRoot,
           post,
-          runRecord: runsById.get(post.run_id)
+          runRecord: runsById.get(post.run_id),
+          dataDir: resolvedDataDir,
+          mediaList: state.media
         });
         if (!validation.ok) {
           skipped.push({ uid, post_id: post.post_id, reason: validation.errors.join('; ') });
@@ -979,7 +1070,11 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
         }
         post.v2_status = 'approved';
         post.approved_at = nowVn;
-        post.approved_hash = computeEffectiveContentHash(post);
+        post.approved_hash = computeEffectiveContentHash(post, {
+          workspaceRoot: resolvedRoot,
+          dataDir: resolvedDataDir,
+          mediaList: state.media
+        });
         post.requires_rereview = false;
         post.history = [
           ...(post.history ?? []),
@@ -990,7 +1085,7 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
       }
 
       if (approved.length > 0) {
-        await repository.savePosts(state.posts);
+        await repository.savePosts(state.posts, state._revision);
       }
       return res.json({ approved, skipped });
     })
@@ -1069,13 +1164,16 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
           }
         }
       } else if (override_asset_path !== undefined && override_asset_path !== post.override_asset_path) {
-        post.override_asset_path = override_asset_path || null;
-        contentChanged = true;
+        return res.status(400).json({ error: 'Chỉ được gắn media bằng override_asset_id để kiểm tra quyền và đường dẫn an toàn.' });
       }
 
       const nowVn = nowVietnamIso();
-      const newHash = computeEffectiveContentHash(post);
       post.version = (post.version ?? 1) + (contentChanged ? 1 : 0);
+      const newHash = computeEffectiveContentHash(post, {
+        workspaceRoot: resolvedRoot,
+        dataDir: resolvedDataDir,
+        mediaList: state.media
+      });
 
       if (contentChanged && post.v2_status === 'approved' && newHash !== post.approved_hash) {
         post.v2_status = 'revision_requested';
@@ -1104,10 +1202,16 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
       }
 
       const runRecord = state.runs.find((r) => r.run_id === post.run_id);
-      const validation = validateSingleEffectivePost({ workspaceRoot: resolvedRoot, post, runRecord });
+      const validation = validateSingleEffectivePost({
+        workspaceRoot: resolvedRoot,
+        post,
+        runRecord,
+        dataDir: resolvedDataDir,
+        mediaList: state.media
+      });
 
       state.posts[idx] = post;
-      await repository.savePosts(state.posts);
+      await repository.savePosts(state.posts, state._revision);
       return res.json({ post: enrichPost(post, state.media), validation });
     })
   );
@@ -1130,12 +1234,19 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
         }
       };
 
+      const previousChecklist = JSON.stringify(post.review_checklist ?? current);
       post.review_checklist = nextChecklist;
       if (nextChecklist.conflict_detected) {
         post.v2_status = 'blocked';
         post.blocked_reason = nextChecklist.notes || 'Phát hiện nguồn tin mâu thuẫn hoặc chưa đủ căn cứ kiểm chứng.';
         post.approved_at = null;
         post.approved_hash = null;
+        post.requires_rereview = true;
+      } else if (post.v2_status === 'approved' && previousChecklist !== JSON.stringify(nextChecklist)) {
+        post.v2_status = 'revision_requested';
+        post.approved_at = null;
+        post.approved_hash = null;
+        post.requires_rereview = true;
       }
 
       post.history = [
@@ -1144,12 +1255,16 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
           at: nowVietnamIso(),
           action: 'review_checklist_updated',
           status: post.v2_status,
-          note: nextChecklist.conflict_detected ? 'Đánh dấu nguồn tin mâu thuẫn -> blocked.' : 'Cập nhật checklist đối chiếu nguồn tin / quy tắc.'
+          note: nextChecklist.conflict_detected
+            ? 'Đánh dấu nguồn tin mâu thuẫn -> blocked và hủy hiệu lực duyệt.'
+            : post.v2_status === 'revision_requested'
+              ? 'Checklist thay đổi sau khi duyệt -> cần kiểm duyệt và phê duyệt lại.'
+              : 'Cập nhật checklist đối chiếu nguồn tin / quy tắc.'
         }
       ];
 
       state.posts[idx] = post;
-      await repository.savePosts(state.posts);
+      await repository.savePosts(state.posts, state._revision);
       return res.json({ post: enrichPost(post, state.media) });
     })
   );
@@ -1256,19 +1371,57 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
       }
 
       const post = { ...state.posts[idx] };
+      if (post.v2_status === 'approved' && post.approved_hash) {
+        const currentHash = computeEffectiveContentHash(post, {
+          workspaceRoot: resolvedRoot,
+          dataDir: resolvedDataDir,
+          mediaList: state.media
+        });
+        if (currentHash !== post.approved_hash) {
+          post.v2_status = 'revision_requested';
+          post.approved_at = null;
+          post.approved_hash = null;
+          post.requires_rereview = true;
+          post.history = [
+            ...(post.history ?? []),
+            {
+              at: nowVietnamIso(),
+              action: 'approval_invalidated_before_reschedule',
+              status: 'revision_requested',
+              note: 'Snapshot caption/media không còn khớp bản đã duyệt; yêu cầu kiểm duyệt lại.'
+            }
+          ];
+          state.posts[idx] = post;
+          await repository.savePosts(state.posts, state._revision);
+          return res.status(409).json({ error: 'Nội dung hoặc media đã thay đổi sau khi duyệt. Cần kiểm duyệt và duyệt lại.', post: enrichPost(post, state.media) });
+        }
+      }
+
+      const previousScheduledAt = post.scheduled_at ?? null;
       post.scheduled_at = scheduled_at;
+      if (previousScheduledAt !== (scheduled_at ?? null) && post.publication?.job_id) {
+        post.publication = {
+          ...post.publication,
+          status: 'cancelled',
+          job_id: null,
+          cancelled_at: nowVietnamIso(),
+          cancellation_reason: 'Lịch đăng thay đổi; job đã được vô hiệu hóa.'
+        };
+      }
       post.history = [
         ...(post.history ?? []),
         {
           at: nowVietnamIso(),
           action: 'rescheduled',
           status: post.v2_status,
-          note: scheduled_at ? `Đổi lịch nội dung dự kiến sang ${scheduled_at}` : 'Đưa về danh sách bài chưa có lịch'
+          note: previousScheduledAt !== (scheduled_at ?? null) && post.publication?.cancellation_reason
+            ? `${scheduled_at ? `Đổi lịch nội dung dự kiến sang ${scheduled_at}` : 'Đưa về danh sách bài chưa có lịch'}; job xuất bản cũ đã bị hủy.`
+            : scheduled_at ? `Đổi lịch nội dung dự kiến sang ${scheduled_at}` : 'Đưa về danh sách bài chưa có lịch'
         }
       ];
 
       state.posts[idx] = post;
-      await repository.savePosts(state.posts);
+      await repository.savePosts(state.posts, state._revision);
       return res.json({ post: enrichPost(post, state.media) });
     })
   );
@@ -1294,7 +1447,7 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
       ];
 
       state.posts[idx] = post;
-      await repository.savePosts(state.posts);
+      await repository.savePosts(state.posts, state._revision);
       return res.json({ post: enrichPost(post, state.media) });
     })
   );
@@ -1312,7 +1465,13 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
       }
 
       const runRecord = state.runs.find((r) => r.run_id === post.run_id);
-      const validation = validateSingleEffectivePost({ workspaceRoot: resolvedRoot, post, runRecord });
+      const validation = validateSingleEffectivePost({
+        workspaceRoot: resolvedRoot,
+        post,
+        runRecord,
+        dataDir: resolvedDataDir,
+        mediaList: state.media
+      });
       if (!validation.ok) {
         return res.status(400).json({
           error: `Bài viết chưa đạt chuẩn kỹ thuật/thương hiệu: ${validation.errors.join('; ')}`,
@@ -1329,7 +1488,7 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
       ];
 
       state.posts[idx] = post;
-      await repository.savePosts(state.posts);
+      await repository.savePosts(state.posts, state._revision);
       return res.json({ post: enrichPost(post, state.media) });
     })
   );
@@ -1350,12 +1509,19 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
           error: `Chỉ được phép phê duyệt bài đã qua kiểm duyệt (ready_for_review). Trạng thái hiện tại: ${post.v2_status}`
         });
       }
-      if (post.review_checklist?.conflict_detected) {
-        return res.status(400).json({ error: 'Không thể duyệt bài đang bị đánh dấu nguồn tin mâu thuẫn.' });
+      const checklistIssues = getReviewChecklistIssues(post, state.media);
+      if (checklistIssues.length > 0) {
+        return res.status(400).json({ error: `Checklist kiểm duyệt chưa đạt: ${checklistIssues.join('; ')}`, errors: checklistIssues });
       }
 
       const runRecord = state.runs.find((r) => r.run_id === post.run_id);
-      const validation = validateSingleEffectivePost({ workspaceRoot: resolvedRoot, post, runRecord });
+      const validation = validateSingleEffectivePost({
+        workspaceRoot: resolvedRoot,
+        post,
+        runRecord,
+        dataDir: resolvedDataDir,
+        mediaList: state.media
+      });
       if (!validation.ok) {
         return res.status(400).json({
           error: `Bài viết không đạt kiểm tra quy tắc Fanpage/Validator: ${validation.errors.join('; ')}`,
@@ -1366,7 +1532,11 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
       const nowVn = nowVietnamIso();
       post.v2_status = 'approved';
       post.approved_at = nowVn;
-      post.approved_hash = computeEffectiveContentHash(post);
+      post.approved_hash = computeEffectiveContentHash(post, {
+        workspaceRoot: resolvedRoot,
+        dataDir: resolvedDataDir,
+        mediaList: state.media
+      });
       post.requires_rereview = false;
       post.history = [
         ...(post.history ?? []),
@@ -1374,7 +1544,7 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
       ];
 
       state.posts[idx] = post;
-      await repository.savePosts(state.posts);
+      await repository.savePosts(state.posts, state._revision);
       return res.json({ post: enrichPost(post, state.media) });
     })
   );
@@ -1398,7 +1568,7 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
       ];
 
       state.posts[idx] = post;
-      await repository.savePosts(state.posts);
+      await repository.savePosts(state.posts, state._revision);
       return res.json({ post: enrichPost(post, state.media) });
     })
   );
@@ -1432,6 +1602,11 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
         return res.status(400).json({ error: 'Vui lòng chọn tệp hợp lệ để tải lên' });
       }
       const ext = path.extname(req.file.filename).toLowerCase();
+      const fileIssue = validateUploadedMediaFile(req.file.path, ext);
+      if (fileIssue) {
+        fs.rmSync(req.file.path, { force: true });
+        return res.status(415).json({ error: fileIssue });
+      }
       const allowedCategories = ['ai_image', 'poster', 'banner', 'logo', 'product', 'video_script', 'video'];
       const category = allowedCategories.includes(req.body?.category)
         ? req.body.category
@@ -1468,9 +1643,10 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
         created_at: nowVietnamIso()
       };
 
-      const list = await repository.getMedia();
+      const state = await repository.getState();
+      const list = state.media;
       list.unshift(mediaItem);
-      await repository.saveMediaList(list);
+      await repository.saveMediaList(list, state._revision);
       return res.status(201).json({ media: mediaItem });
     })
   );
@@ -1478,7 +1654,8 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
   app.patch(
     '/api/media/:id',
     asyncHandler(async (req, res) => {
-      const list = await repository.getMedia();
+      const state = await repository.getState();
+      const list = state.media;
       const idx = list.findIndex((m) => m.id === req.params.id);
       if (idx < 0) return res.status(404).json({ error: 'Không tìm thấy tài nguyên media' });
 
@@ -1496,7 +1673,7 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
         current.page_id = req.body.page_id || null;
       }
       list[idx] = current;
-      await repository.saveMediaList(list);
+      await repository.saveMediaList(list, state._revision);
       return res.json({ media: current });
     })
   );
@@ -1518,6 +1695,9 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
     if (!resolved.ok) {
       return res.status(resolved.notFound ? 404 : 403).json({ error: resolved.reason });
     }
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox; frame-ancestors 'none'");
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (['.svg', '.md'].includes(resolved.ext)) return res.download(resolved.fullPath, path.basename(resolved.fullPath));
     return res.sendFile(resolved.fullPath);
   });
 
@@ -1543,8 +1723,10 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
       if (req.query?.download === '1') {
         return res.download(resolved.fullPath, path.basename(resolved.fullPath));
       }
-      if (resolved.ext === '.md') {
-        res.type('text/markdown; charset=utf-8');
+      res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox; frame-ancestors 'none'");
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      if (['.svg', '.md'].includes(resolved.ext)) {
+        return res.download(resolved.fullPath, path.basename(resolved.fullPath));
       }
       return res.sendFile(resolved.fullPath);
     })
@@ -1666,7 +1848,7 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
   );
 
   app.use((err, _req, res, _next) => {
-    const statusCode = err.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
+    const statusCode = err.code === 'LIMIT_FILE_SIZE' ? 413 : err.code === 'STATE_CONFLICT' ? 409 : 400;
     res.status(statusCode).json({ error: err.message || 'Lỗi xử lý máy chủ' });
   });
 

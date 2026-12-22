@@ -5,8 +5,47 @@ import { BaseAIProvider } from './BaseAIProvider.js';
 
 const RATE_LIMIT_RE = /(rate limit|429|usage limit|quota exceeded|too many requests|limit reached)/i;
 const AUTH_ERROR_RE = /(not logged in|login required|unauthorized|authentication required|please log in|sign in)/i;
+const CHATGPT_AUTH_RE = /logged\s+in\s+(?:using|with)\s+(?:a\s+)?chatgpt(?:\s+account)?/i;
+const API_KEY_AUTH_RE = /logged\s+in\s+(?:using|with)\s+(?:an?\s+)?(?:openai\s+)?api\s*key/i;
 
-function defaultResolveCodexEntry() {
+function redactLogText(value) {
+  return String(value)
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer [REDACTED]')
+    .replace(/\bsk-[A-Za-z0-9_-]{12,}\b/g, '[REDACTED_API_KEY]')
+    .replace(/\bEA[A-Za-z0-9]{24,}\b/g, '[REDACTED_TOKEN]')
+    .replace(/((?:access[_-]?token|client[_-]?secret|api[_-]?key)\s*[:=]\s*)[^\s,;]+/gi, '$1[REDACTED]');
+}
+
+function createChildEnvironment(source) {
+  const allowed = [
+    'PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'APPDATA', 'LOCALAPPDATA',
+    'USERPROFILE', 'HOME', 'CODEX_HOME', 'LANG', 'LC_ALL', 'TERM', 'ComSpec', 'PATHEXT'
+  ];
+  const env = Object.fromEntries(allowed.filter((key) => source[key] !== undefined).map((key) => [key, source[key]]));
+  if (!env.HOME && env.USERPROFILE) env.HOME = env.USERPROFILE;
+  if (!env.CODEX_HOME && env.USERPROFILE) {
+    const codexHome = path.join(env.USERPROFILE, '.codex');
+    if (fs.existsSync(codexHome) && fs.statSync(codexHome).isDirectory()) env.CODEX_HOME = codexHome;
+  }
+  return env;
+}
+
+function terminateProcessTree(child) {
+  if (!child || child.killed) return;
+  if (process.platform === 'win32' && Number.isInteger(child.pid) && child.pid > 0) {
+    const systemRoot = process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows';
+    const taskkill = path.join(systemRoot, 'System32', 'taskkill.exe');
+    spawn(taskkill, ['/PID', String(child.pid), '/T', '/F'], {
+      shell: false,
+      windowsHide: true,
+      stdio: 'ignore'
+    }).on('error', () => child.kill());
+    return;
+  }
+  child.kill('SIGTERM');
+}
+
+export function defaultResolveCodexEntry() {
   if (process.platform === 'win32') {
     const appData = process.env.APPDATA || '';
     const candidateJs = path.join(appData, 'npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
@@ -18,10 +57,22 @@ function defaultResolveCodexEntry() {
   for (const c of unixCandidates) {
     if (fs.existsSync(c)) return { executable: c, prefixArgs: [] };
   }
+  for (const entry of String(process.env.PATH ?? '').split(path.delimiter).filter(Boolean)) {
+    // Do not return npm's codex.cmd shim: spawn(shell:false) requires a native executable.
+    const names = process.platform === 'win32' ? ['codex.exe'] : ['codex'];
+    for (const name of names) {
+      const candidate = path.join(entry, name);
+      try {
+        if (fs.statSync(candidate).isFile()) return { executable: candidate, prefixArgs: [] };
+      } catch {
+        // Keep looking through PATH entries; missing or inaccessible folders are ordinary.
+      }
+    }
+  }
   return null;
 }
 
-function defaultRunProbe(executable, args, timeoutMs = 6000) {
+function defaultRunProbe(executable, args, timeoutMs = 6000, env = process.env) {
   return new Promise((resolve) => {
     let stdout = '';
     let stderr = '';
@@ -30,6 +81,7 @@ function defaultRunProbe(executable, args, timeoutMs = 6000) {
     const child = spawn(executable, args, {
       shell: false,
       windowsHide: true,
+      env,
       stdio: ['ignore', 'pipe', 'pipe']
     });
 
@@ -106,6 +158,8 @@ export class CodexCLIProvider extends BaseAIProvider {
     this.runProbe = options.runProbe ?? defaultRunProbe;
     this.spawnProcess = options.spawnProcess ?? ((exe, args, opts) => spawn(exe, args, opts));
     this.activeProcesses = new Map();
+    this.executionTimeoutMs = options.executionTimeoutMs ?? 20 * 60 * 1000;
+    this.childEnv = createChildEnvironment(process.env);
   }
 
   async checkHealth() {
@@ -125,7 +179,7 @@ export class CodexCLIProvider extends BaseAIProvider {
       };
     }
 
-    const verRes = await this.runProbe(resolved.executable, [...resolved.prefixArgs, '--version']);
+    const verRes = await this.runProbe(resolved.executable, [...resolved.prefixArgs, '--version'], 6000, this.childEnv);
     if (verRes.spawnError || verRes.code !== 0) {
       return {
         provider_id: this.id,
@@ -142,11 +196,22 @@ export class CodexCLIProvider extends BaseAIProvider {
     }
 
     const version = (verRes.stdout || verRes.stderr).trim();
-    const loginRes = await this.runProbe(resolved.executable, [...resolved.prefixArgs, 'login', 'status']);
+    const loginRes = await this.runProbe(resolved.executable, [...resolved.prefixArgs, 'login', 'status'], 6000, this.childEnv);
     const loginText = `${loginRes.stdout}\n${loginRes.stderr}`.trim();
-    const loggedIn = loginRes.code === 0 && /logged in/i.test(loginText);
+    const authMethod = API_KEY_AUTH_RE.test(loginText)
+      ? 'api_key'
+      : loginRes.code === 0 && CHATGPT_AUTH_RE.test(loginText)
+        ? 'chatgpt'
+        : loginRes.code !== 0 && AUTH_ERROR_RE.test(loginText)
+          ? 'unauthenticated'
+          : 'unknown';
 
-    if (!loggedIn) {
+    if (authMethod !== 'chatgpt') {
+      const guidance = authMethod === 'api_key'
+        ? 'Codex đang dùng API Key; ứng dụng chỉ cho phép đăng nhập ChatGPT. Hãy đổi phương thức thủ công rồi kiểm tra lại.'
+        : authMethod === 'unauthenticated'
+          ? 'Mở PowerShell và tự đăng nhập Codex bằng tài khoản ChatGPT; ứng dụng không tự đăng nhập.'
+          : 'Không xác định được phương thức đăng nhập Codex. Ứng dụng đã chặn thực thi để tránh dùng nhầm API Key.';
       return {
         provider_id: this.id,
         name: this.name,
@@ -156,8 +221,9 @@ export class CodexCLIProvider extends BaseAIProvider {
         ready: false,
         requires_paid_api: false,
         version,
-        auth_status: 'Chưa đăng nhập tài khoản ChatGPT',
-        guidance: 'Mở PowerShell chạy `codex login` và chọn "Sign in with ChatGPT" (không sử dụng API Key trả phí).',
+        auth_method: authMethod,
+        auth_status: authMethod === 'api_key' ? 'Đang đăng nhập bằng API Key (không được phép)' : authMethod === 'unauthenticated' ? 'Chưa đăng nhập' : 'Không xác định được phương thức đăng nhập',
+        guidance,
         supported_features: ['codex exec', '--sandbox workspace-write', '--json', '-C <sandbox>', '-o <file>']
       };
     }
@@ -169,10 +235,11 @@ export class CodexCLIProvider extends BaseAIProvider {
       installed: true,
       authenticated: true,
       ready: true,
+      auth_method: 'chatgpt',
       requires_paid_api: false,
       version,
       auth_status: 'Đã đăng nhập qua tài khoản ChatGPT (xác nhận từ `codex login status`)',
-      guidance: 'Chỉ thực thi khi người dùng chủ động xác nhận chạy. Chịu giới hạn gói ChatGPT hiện tại.',
+        guidance: 'Chỉ thực thi khi người dùng chủ động xác nhận chạy. Chịu giới hạn gói ChatGPT hiện tại.',
       supported_features: ['codex exec', '--sandbox workspace-write', '--json', '-C <sandbox>', '-o <file>', '--ephemeral']
     };
   }
@@ -217,13 +284,24 @@ export class CodexCLIProvider extends BaseAIProvider {
     sanitizeExecutionArguments(rawArgs);
 
     // Explicitly strip any OPENAI_API_KEY from child env so usage stays on ChatGPT plan (never accidental API billing)
-    const childEnv = { ...process.env };
-    delete childEnv.OPENAI_API_KEY;
+    const childEnv = this.childEnv;
 
     return await new Promise((resolve) => {
       let stdoutBuf = '';
       let stderrBuf = '';
       let cancelled = false;
+      let timedOut = false;
+      let settled = false;
+      let killTimer;
+
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeoutTimer);
+        clearTimeout(killTimer);
+        this.activeProcesses.delete(job.job_id);
+        resolve(result);
+      };
 
       const child = this.spawnProcess(resolved.executable, rawArgs, {
         cwd: safeSandbox,
@@ -240,11 +318,26 @@ export class CodexCLIProvider extends BaseAIProvider {
         }
       });
 
+      const timeoutTimer = setTimeout(() => {
+        if (settled) return;
+        timedOut = true;
+        terminateProcessTree(child);
+        killTimer = setTimeout(() => {
+          finish({
+            ok: false,
+            next_status: 'failed',
+            error_code: 'CODEX_TIMEOUT',
+            message: 'Codex CLI vượt quá thời gian cho phép; tiến trình đã bị dừng.'
+          });
+        }, 1500);
+      }, this.executionTimeoutMs);
+      timeoutTimer.unref?.();
+
       child.stdout.on('data', (chunk) => {
         const text = String(chunk);
         stdoutBuf += text;
         for (const line of text.split(/\r?\n/).filter(Boolean)) {
-          onLog?.({ level: 'info', message: line.slice(0, 500) });
+          onLog?.({ level: 'info', message: redactLogText(line).slice(0, 500) });
         }
       });
 
@@ -252,13 +345,12 @@ export class CodexCLIProvider extends BaseAIProvider {
         const text = String(chunk);
         stderrBuf += text;
         for (const line of text.split(/\r?\n/).filter(Boolean)) {
-          onLog?.({ level: 'warn', message: line.slice(0, 500) });
+          onLog?.({ level: 'warn', message: redactLogText(line).slice(0, 500) });
         }
       });
 
       child.on('error', (err) => {
-        this.activeProcesses.delete(job.job_id);
-        resolve({
+        finish({
           ok: false,
           next_status: 'failed',
           error_code: 'SPAWN_ERROR',
@@ -267,18 +359,25 @@ export class CodexCLIProvider extends BaseAIProvider {
       });
 
       child.on('close', (code) => {
-        this.activeProcesses.delete(job.job_id);
         const combined = `${stdoutBuf}\n${stderrBuf}`;
         if (cancelled) {
-          return resolve({
+          return finish({
             ok: false,
             next_status: 'cancelled',
             error_code: 'CANCELLED',
             message: 'Nhiệm vụ đã được hủy bởi người dùng.'
           });
         }
+        if (timedOut) {
+          return finish({
+            ok: false,
+            next_status: 'failed',
+            error_code: 'CODEX_TIMEOUT',
+            message: 'Codex CLI vượt quá thời gian cho phép; tiến trình đã bị dừng.'
+          });
+        }
         if (RATE_LIMIT_RE.test(combined)) {
-          return resolve({
+          return finish({
             ok: false,
             next_status: 'rate_limited',
             error_code: 'RATE_LIMITED',
@@ -286,7 +385,7 @@ export class CodexCLIProvider extends BaseAIProvider {
           });
         }
         if (AUTH_ERROR_RE.test(combined)) {
-          return resolve({
+          return finish({
             ok: false,
             next_status: 'failed',
             error_code: 'CODEX_NOT_AUTHENTICATED',
@@ -294,7 +393,7 @@ export class CodexCLIProvider extends BaseAIProvider {
           });
         }
         if (code !== 0) {
-          return resolve({
+          return finish({
             ok: false,
             next_status: 'failed',
             error_code: 'CODEX_EXIT_NONZERO',
@@ -303,7 +402,7 @@ export class CodexCLIProvider extends BaseAIProvider {
         }
 
         const lastMessage = fs.existsSync(lastMsgFile) ? fs.readFileSync(lastMsgFile, 'utf8') : '';
-        return resolve({
+        return finish({
           ok: true,
           next_status: 'validating',
           last_message: lastMessage,
@@ -320,7 +419,7 @@ export class CodexCLIProvider extends BaseAIProvider {
     const active = this.activeProcesses.get(jobId);
     if (!active) return { ok: false, reason: 'Không tìm thấy tiến trình đang chạy cho job này.' };
     active.markCancelled();
-    active.child.kill();
+    terminateProcessTree(active.child);
     return { ok: true };
   }
 }

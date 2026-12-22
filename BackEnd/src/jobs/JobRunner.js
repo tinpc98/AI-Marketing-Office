@@ -44,11 +44,23 @@ export class JobRunner {
     });
 
     if (provider.mode === 'manual') {
-      const res = await provider.executeJob({
-        job,
-        prompt: promptText,
-        onLog: (entry) => void this.logService?.appendJobLog(jobId, entry)
-      });
+      let res;
+      try {
+        res = await provider.executeJob({
+          job,
+          prompt: promptText,
+          onLog: (entry) => void this.logService?.appendJobLog(jobId, entry)
+        });
+      } catch (error) {
+        await this.syncTaskStatusFromJob(job.task_id, 'failed');
+        return await this.updateJob(jobId, {
+          status: 'failed',
+          error_code: 'PROVIDER_ERROR',
+          error: error.message || 'Provider gặp lỗi không xác định.',
+          finished_at: nowVietnamIso()
+        });
+      }
+      if (await this.wasCancelled(jobId)) return await this.updateJob(jobId, { status: 'cancelled', finished_at: nowVietnamIso() });
       await this.syncTaskStatusFromJob(job.task_id, res.next_status);
       return await this.updateJob(jobId, {
         status: res.next_status,
@@ -58,13 +70,26 @@ export class JobRunner {
 
     // CLI / Automated sandboxed execution
     const sandboxDir = this.dispatcher.prepareSandboxWorkspace(job, briefMarkdown);
-    const result = await provider.executeJob({
-      job,
-      prompt: promptText,
-      sandboxDir,
-      sandboxesRoot: this.sandboxesRoot,
-      onLog: (entry) => void this.logService?.appendJobLog(jobId, entry)
-    });
+    let result;
+    try {
+      result = await provider.executeJob({
+        job,
+        prompt: promptText,
+        sandboxDir,
+        sandboxesRoot: this.sandboxesRoot,
+        onLog: (entry) => void this.logService?.appendJobLog(jobId, entry)
+      });
+    } catch (error) {
+      await this.syncTaskStatusFromJob(job.task_id, 'failed');
+      return await this.updateJob(jobId, {
+        status: 'failed',
+        error_code: 'PROVIDER_ERROR',
+        error: error.message || 'Provider gặp lỗi không xác định.',
+        finished_at: nowVietnamIso()
+      });
+    }
+
+    if (await this.wasCancelled(jobId)) return await this.updateJob(jobId, { status: 'cancelled', finished_at: nowVietnamIso() });
 
     if (!result.ok) {
       await this.syncTaskStatusFromJob(job.task_id, result.next_status);
@@ -124,9 +149,22 @@ export class JobRunner {
       });
     }
 
+    if (await this.wasCancelled(jobId)) return await this.updateJob(jobId, { status: 'cancelled', finished_at: nowVietnamIso() });
+
     // Copy validated run directory to main workspace output/<run-id>/
     const targetRunDir = path.join(this.workspaceRoot, 'output', job.run_id);
-    fs.mkdirSync(targetRunDir, { recursive: true });
+    if (fs.existsSync(targetRunDir)) {
+      const msg = `output/${job.run_id} đã tồn tại; giữ nguyên dữ liệu cũ và không ghi đè kết quả.`;
+      await this.logService?.appendJobLog(jobId, { level: 'error', message: msg });
+      await this.syncTaskStatusFromJob(job.task_id, 'partially_completed');
+      return await this.updateJob(jobId, {
+        status: 'partially_completed',
+        error_code: 'RUN_ID_COLLISION',
+        error: msg,
+        finished_at: nowVietnamIso()
+      });
+    }
+    fs.mkdirSync(path.dirname(targetRunDir), { recursive: true });
     fs.cpSync(sandboxRunDir, targetRunDir, { recursive: true });
 
     const syncReport = await syncV1ToRepository({
@@ -152,24 +190,29 @@ export class JobRunner {
   }
 
   async updateJob(jobId, patch) {
-    const state = await this.repository.getState();
-    const jobs = [...(state.jobs ?? [])];
-    const idx = jobs.findIndex((j) => j.job_id === jobId);
-    if (idx < 0) return null;
-    jobs[idx] = { ...jobs[idx], ...patch };
-    await this.repository.saveState({ ...state, jobs });
-    this.logService?.emitUpdate('job_updated', jobs[idx]);
-    return jobs[idx];
+    let updated = null;
+    await this.repository.updateState((state) => {
+      const idx = (state.jobs ?? []).findIndex((job) => job.job_id === jobId);
+      if (idx < 0) return;
+      state.jobs[idx] = { ...state.jobs[idx], ...patch };
+      updated = state.jobs[idx];
+    });
+    if (updated) this.logService?.emitUpdate('job_updated', updated);
+    return updated;
   }
 
   async syncTaskStatusFromJob(taskId, jobStatus) {
     if (!taskId) return;
+    await this.repository.updateState((state) => {
+      const idx = (state.tasks ?? []).findIndex((task) => task.task_id === taskId);
+      if (idx < 0) return;
+      const mapped = jobStatus === 'completed' ? 'completed' : jobStatus === 'partially_completed' ? 'partially_completed' : state.tasks[idx].status;
+      state.tasks[idx] = { ...state.tasks[idx], status: mapped, latest_job_status: jobStatus };
+    });
+  }
+
+  async wasCancelled(jobId) {
     const state = await this.repository.getState();
-    const tasks = [...(state.tasks ?? [])];
-    const idx = tasks.findIndex((t) => t.task_id === taskId);
-    if (idx < 0) return;
-    const mapped = jobStatus === 'completed' ? 'completed' : tasks[idx].status;
-    tasks[idx] = { ...tasks[idx], status: mapped, latest_job_status: jobStatus };
-    await this.repository.saveState({ ...state, tasks });
+    return (state.jobs ?? []).some((job) => job.job_id === jobId && job.status === 'cancelled');
   }
 }

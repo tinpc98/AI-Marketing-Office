@@ -5,6 +5,7 @@ import { MarketingRepository } from './MarketingRepository.js';
 function createEmptyDb() {
   return {
     schema_version: '2.1',
+    _revision: 0,
     updated_at: null,
     runs: [],
     posts: [],
@@ -25,7 +26,9 @@ export class JsonMarketingRepository extends MarketingRepository {
     super();
     this.dataDir = path.resolve(dataDir);
     this.dbPath = path.join(this.dataDir, 'v2-db.json');
+    this.backupPath = `${this.dbPath}.bak`;
     this.uploadsDir = path.join(this.dataDir, 'uploads');
+    this.writeTail = Promise.resolve();
   }
 
   async init() {
@@ -47,15 +50,54 @@ export class JsonMarketingRepository extends MarketingRepository {
   }
 
   async saveState(nextState) {
+    return this.withWriteLock(() => {
+      const current = this.readCurrentState();
+      if (Number.isInteger(nextState?._revision) && nextState._revision !== current._revision) {
+        const error = new Error('Dữ liệu vừa được cập nhật bởi một thao tác khác. Hãy tải lại rồi thử lại.');
+        error.code = 'STATE_CONFLICT';
+        throw error;
+      }
+      return this.writeState(nextState, current._revision + 1);
+    });
+  }
+
+  async updateState(mutator) {
+    return this.withWriteLock(() => {
+      const current = this.readCurrentState();
+      const draft = structuredClone(current);
+      const nextState = mutator(draft) ?? draft;
+      return this.writeState(nextState, current._revision + 1);
+    });
+  }
+
+  readCurrentState() {
+    if (!fs.existsSync(this.dbPath)) return createEmptyDb();
+    return { ...createEmptyDb(), ...JSON.parse(fs.readFileSync(this.dbPath, 'utf8')) };
+  }
+
+  withWriteLock(operation) {
+    const result = this.writeTail.then(operation);
+    this.writeTail = result.catch(() => {});
+    return result;
+  }
+
+  writeState(nextState, revision) {
     fs.mkdirSync(this.dataDir, { recursive: true });
     const payload = {
       ...createEmptyDb(),
       ...nextState,
       schema_version: '2.1',
+      _revision: revision,
       updated_at: new Date().toISOString()
     };
-    const tmpPath = `${this.dbPath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 6)}.tmp`;
-    fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2), 'utf8');
+    const suffix = `${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}`;
+    const tmpPath = `${this.dbPath}.${suffix}.tmp`;
+    const backupTmpPath = `${this.backupPath}.${suffix}.tmp`;
+    fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2), { encoding: 'utf8', flag: 'wx' });
+    if (fs.existsSync(this.dbPath)) {
+      fs.copyFileSync(this.dbPath, backupTmpPath);
+      fs.renameSync(backupTmpPath, this.backupPath);
+    }
     fs.renameSync(tmpPath, this.dbPath);
     return payload;
   }
@@ -65,11 +107,11 @@ export class JsonMarketingRepository extends MarketingRepository {
   }
 
   async upsertRun(runRecord) {
-    const state = await this.getState();
-    const idx = state.runs.findIndex((r) => r.run_id === runRecord.run_id);
-    if (idx >= 0) state.runs[idx] = { ...state.runs[idx], ...runRecord };
-    else state.runs.push(runRecord);
-    await this.saveState(state);
+    await this.updateState((state) => {
+      const idx = state.runs.findIndex((r) => r.run_id === runRecord.run_id);
+      if (idx >= 0) state.runs[idx] = { ...state.runs[idx], ...runRecord };
+      else state.runs.push(runRecord);
+    });
     return runRecord;
   }
 
@@ -81,8 +123,9 @@ export class JsonMarketingRepository extends MarketingRepository {
     return (await this.getPosts()).find((p) => p.uid === uid) ?? null;
   }
 
-  async savePosts(posts) {
+  async savePosts(posts, expectedRevision) {
     const state = await this.getState();
+    state._revision = expectedRevision ?? state._revision;
     state.posts = posts;
     await this.saveState(state);
     return posts;
@@ -93,11 +136,11 @@ export class JsonMarketingRepository extends MarketingRepository {
   }
 
   async saveTask(task) {
-    const state = await this.getState();
-    const idx = state.tasks.findIndex((t) => t.task_id === task.task_id);
-    if (idx >= 0) state.tasks[idx] = task;
-    else state.tasks.unshift(task);
-    await this.saveState(state);
+    await this.updateState((state) => {
+      const idx = state.tasks.findIndex((t) => t.task_id === task.task_id);
+      if (idx >= 0) state.tasks[idx] = task;
+      else state.tasks.unshift(task);
+    });
     return task;
   }
 
@@ -105,8 +148,9 @@ export class JsonMarketingRepository extends MarketingRepository {
     return (await this.getState()).media;
   }
 
-  async saveMediaList(media) {
+  async saveMediaList(media, expectedRevision) {
     const state = await this.getState();
+    state._revision = expectedRevision ?? state._revision;
     state.media = media;
     await this.saveState(state);
     return media;
@@ -117,9 +161,9 @@ export class JsonMarketingRepository extends MarketingRepository {
   }
 
   async saveActivityEvents(events) {
-    const state = await this.getState();
-    state.activity_events = events;
-    await this.saveState(state);
+    await this.updateState((state) => {
+      state.activity_events = events;
+    });
     return events;
   }
 
@@ -128,12 +172,10 @@ export class JsonMarketingRepository extends MarketingRepository {
   }
 
   async appendSyncLog(log) {
-    const state = await this.getState();
-    state.sync_logs.unshift(log);
-    if (state.sync_logs.length > 50) {
-      state.sync_logs = state.sync_logs.slice(0, 50);
-    }
-    await this.saveState(state);
+    await this.updateState((state) => {
+      state.sync_logs.unshift(log);
+      if (state.sync_logs.length > 50) state.sync_logs = state.sync_logs.slice(0, 50);
+    });
     return log;
   }
 }
