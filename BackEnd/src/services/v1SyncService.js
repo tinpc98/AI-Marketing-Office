@@ -91,6 +91,7 @@ export function computeEffectiveContentHash(post, options = {}) {
     caption: effectiveCaption,
     page_id: post.page_id,
     content_type: post.content_type,
+    content_category_code: post.content_category_code ?? null,
     version: post.version ?? 1,
     media
   });
@@ -439,6 +440,7 @@ export async function syncV1ToRepository({ workspaceRoot, repository }) {
           topic: post.topic,
           topic_label: topicLabel,
           content_type: post.content_type,
+          content_category_code: post.content_category_code ?? null,
           v1_status: post.status,
           v2_status: post.status, // Never auto-approve on import
           blocked_reason: post.blocked_reason ?? null,
@@ -478,6 +480,7 @@ export async function syncV1ToRepository({ workspaceRoot, repository }) {
           topic: post.topic,
           topic_label: topicLabel,
           content_type: post.content_type,
+          content_category_code: post.content_category_code ?? null,
           v1_status: post.status,
           blocked_reason: post.blocked_reason ?? existing.blocked_reason,
           original_proposed_at: post.proposed_at,

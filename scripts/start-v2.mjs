@@ -26,7 +26,7 @@ function startProcess(label, command, args, cwd) {
   return child;
 }
 
-console.log('Khoi dong AI Marketing Office V2 (Localhost)...');
+console.log('Khởi động AI Marketing Office V3 (localhost)...');
 const backend = startProcess('BackEnd', 'node', ['src/server.js'], backendDir);
 const frontend = startProcess('FrontEnd', isWindows ? 'npm.cmd' : 'npm', ['run', 'dev'], frontendDir);
 

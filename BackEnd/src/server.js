@@ -14,5 +14,5 @@ const { app } = await createApp({
 });
 
 app.listen(PORT, HOST, () => {
-  console.log(`AI Marketing Office V2 BackEnd running at http://${HOST}:${PORT}`);
+  console.log(`AI Marketing Office V3 Backend running at http://${HOST}:${PORT}`);
 });

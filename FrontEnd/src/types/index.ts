@@ -4,6 +4,41 @@ export interface TopicItem {
   description?: string;
 }
 
+export interface ContentCategoryItem {
+  code: string;
+  label: string;
+  description?: string;
+  status: 'active' | 'inactive';
+}
+
+export interface PublicationMode {
+  mode: 'dry_run';
+  live_publish_enabled: false;
+  facebook_connected: false;
+  background_scheduler_enabled: false;
+  network_requests_allowed: false;
+}
+
+export interface PublicationDryRunItem {
+  uid: string;
+  post_id: string;
+  page_id: string;
+  scheduled_at: string;
+  content_eligible: boolean;
+  outcome: 'would_publish_if_live_enabled' | 'blocked';
+  reasons: string[];
+}
+
+export interface PublicationDryRunResult extends PublicationMode {
+  checked_at: string;
+  due_count: number;
+  future_count: number;
+  checked_count: number;
+  published_count: 0;
+  network_requests: 0;
+  items: PublicationDryRunItem[];
+}
+
 export interface ActivityEvent {
   event_uid?: string;
   timestamp: string;
@@ -253,6 +288,7 @@ export interface PostRecord {
   topic: string;
   topic_label: string;
   content_type: 'news' | 'evergreen' | 'promo';
+  content_category_code?: string | null;
   v1_status: 'draft' | 'ready_for_review' | 'blocked';
   v2_status: V2PostStatus;
   blocked_reason: string | null;
@@ -396,6 +432,7 @@ export interface MarketingTask {
   page_ids: string[];
   goal: string;
   topics: string[];
+  content_category_codes?: string[];
   post_count: number;
   date_from: string;
   date_to: string;

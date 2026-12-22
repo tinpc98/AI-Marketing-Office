@@ -17,6 +17,8 @@ function makeSandbox() {
   fs.mkdirSync(outputDir, { recursive: true });
 
   const topicsPath = path.join(ROOT, 'knowledge', 'topics.json');
+  const contentCategoriesPath = path.join(tmp, 'content-categories.json');
+  fs.copyFileSync(path.join(ROOT, 'knowledge', 'content-categories.json'), contentCategoriesPath);
   const fptTemplate = JSON.parse(fs.readFileSync(path.join(ROOT, 'knowledge', 'fanpages', 'fpt-football.json'), 'utf8'));
   fs.writeFileSync(path.join(fanpagesDir, 'fpt-football.json'), JSON.stringify(fptTemplate, null, 2));
 
@@ -39,7 +41,7 @@ function makeSandbox() {
   };
   fs.writeFileSync(path.join(fanpagesDir, 'tech-hub.json'), JSON.stringify(customPage, null, 2));
 
-  return { tmp, fanpagesDir, outputDir, topicsPath };
+  return { tmp, fanpagesDir, outputDir, topicsPath, contentCategoriesPath };
 }
 
 function basePost(overrides = {}) {
@@ -116,6 +118,21 @@ test('Rule 3: Rejects topic code not configured for fanpage (and accepts valid s
     const res = validatePosts(postsPath, sb);
     assert.equal(res.ok, false);
     assert.ok(res.errors.some((e) => e.includes('not allowed for fanpage')));
+  } finally {
+    fs.rmSync(sb.tmp, { recursive: true, force: true });
+  }
+});
+
+test('Content category codes are optional but must exist in the active local catalog when present', () => {
+  const sb = makeSandbox();
+  try {
+    const { postsPath } = writeRun(sb.outputDir, 'run-category', [
+      basePost({ id: 'category-ok', content_category_code: 'football-news' }),
+      basePost({ id: 'category-bad', content_category_code: 'made-up-category' })
+    ]);
+    const result = validatePosts(postsPath, sb);
+    assert.equal(result.ok, false);
+    assert.ok(result.errors.some((error) => error.includes('post 2: content_category_code is not present')));
   } finally {
     fs.rmSync(sb.tmp, { recursive: true, force: true });
   }

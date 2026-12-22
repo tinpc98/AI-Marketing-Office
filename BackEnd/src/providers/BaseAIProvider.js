@@ -1,5 +1,5 @@
 /**
- * Abstract base class for AI execution providers in AI Marketing Office V2.1.
+ * Abstract base class for AI execution providers in AI Marketing Office V3.
  */
 export class BaseAIProvider {
   constructor({ id, name, mode }) {

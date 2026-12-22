@@ -36,6 +36,7 @@ import dayjs from 'dayjs';
 import { api } from '../api/client';
 import type {
   ChatDispatchMessage,
+  ContentCategoryItem,
   ExecutionJob,
   FanpageConfig,
   MediaItem,
@@ -63,6 +64,7 @@ export const ChatDispatchPage: React.FC<ChatDispatchPageProps> = ({ refreshSigna
   const [history, setHistory] = useState<ChatDispatchMessage[]>([]);
   const [fanpages, setFanpages] = useState<FanpageConfig[]>([]);
   const [topics, setTopics] = useState<TopicItem[]>([]);
+  const [contentCategories, setContentCategories] = useState<ContentCategoryItem[]>([]);
   const [media, setMedia] = useState<MediaItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
@@ -73,12 +75,13 @@ export const ChatDispatchPage: React.FC<ChatDispatchPageProps> = ({ refreshSigna
 
   const loadAll = useCallback(async () => {
     try {
-      const [pRes, jRes, hRes, fpRes, tRes, mRes] = await Promise.all([
+      const [pRes, jRes, hRes, fpRes, tRes, categoryRes, mRes] = await Promise.all([
         api.getProviders(),
         api.getJobs(),
         api.getChatHistory(),
         api.getFanpages(),
         api.getTopics(),
+        api.getContentCategories(),
         api.getMedia()
       ]);
       setProviders(pRes.providers);
@@ -86,6 +89,7 @@ export const ChatDispatchPage: React.FC<ChatDispatchPageProps> = ({ refreshSigna
       setHistory(hRes.messages);
       setFanpages(fpRes.fanpages.filter((f) => f.status !== 'inactive'));
       setTopics(tRes.topics);
+      setContentCategories(categoryRes.categories.filter((category) => category.status !== 'inactive'));
       setMedia(mRes.media);
     } catch (err) {
       message.error(err instanceof Error ? err.message : 'Lỗi tải trung tâm giao việc');
@@ -131,6 +135,7 @@ export const ChatDispatchPage: React.FC<ChatDispatchPageProps> = ({ refreshSigna
         request_text: vals.request_text,
         page_ids: vals.page_ids,
         topics: vals.topics,
+        content_category_codes: vals.content_category_codes ?? [],
         post_count: Number(vals.post_count),
         date_from: fromD.format('YYYY-MM-DD'),
         date_to: toD.format('YYYY-MM-DD'),
@@ -297,6 +302,14 @@ export const ChatDispatchPage: React.FC<ChatDispatchPageProps> = ({ refreshSigna
                 </Form.Item>
                 <Form.Item name="topics" label="Loại chủ đề" rules={[{ required: true }]}>
                   <Select mode="multiple" options={topics.map((t) => ({ value: t.code, label: `${t.label} (${t.code})` }))} />
+                </Form.Item>
+                <Form.Item name="content_category_codes" label="Nhóm nội dung">
+                  <Select
+                    mode="multiple"
+                    allowClear
+                    placeholder="Để trống nếu muốn AI tự chọn"
+                    options={contentCategories.map((category) => ({ value: category.code, label: category.label }))}
+                  />
                 </Form.Item>
                 <Form.Item name="post_count" label="Số lượng bài viết" rules={[{ required: true }]}>
                   <InputNumber min={1} max={30} style={{ width: '100%' }} />

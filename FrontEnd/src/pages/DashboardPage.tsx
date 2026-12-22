@@ -67,7 +67,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ refreshSignal }) =
       <Alert
         type="info"
         showIcon
-        message="AI Marketing Office V2.1 — Số liệu tổng hợp trực tiếp từ dữ liệu thực tế"
+        message="AI Marketing Office V3 — Số liệu nội bộ tổng hợp từ dữ liệu hiện có"
         description="Hỗ trợ giao việc cho Trưởng phòng (Manual Antigravity / Codex CLI khi bạn xác nhận), quản lý đa Fanpage, chống trùng lặp và bộ nhớ phản hồi. Chưa kết nối Facebook hay API AI trả phí."
         action={
           <Space>

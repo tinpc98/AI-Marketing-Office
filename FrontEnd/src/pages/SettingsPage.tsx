@@ -3,6 +3,8 @@ import { Alert, Button, Card, Descriptions, Skeleton, Table, Tag, Typography, me
 import { SyncOutlined } from '@ant-design/icons';
 import { api } from '../api/client';
 import type { SettingsData, SyncReport } from '../types';
+import { ContentCategoryManager } from '../components/ContentCategoryManager';
+import { PublicationDryRunPanel } from '../components/PublicationDryRunPanel';
 
 interface SettingsPageProps {
   refreshSignal: number;
@@ -60,7 +62,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ refreshSignal, onDat
       />
 
       <Card
-        title="Cấu hình hệ thống V2.1"
+        title="Cấu hình hệ thống V3 (local)"
         extra={
           <Button type="primary" icon={<SyncOutlined spin={syncing} />} loading={syncing} onClick={triggerSync}>
             Chạy đồng bộ dữ liệu V1 ngay
@@ -71,7 +73,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ refreshSignal, onDat
           <Descriptions.Item label="Thư mục Workspace">
             <code>{data.workspace_root}</code>
           </Descriptions.Item>
-          <Descriptions.Item label="Thư mục lưu trữ V2.1">
+          <Descriptions.Item label="Thư mục lưu trữ cục bộ">
             <code>{data.data_dir}</code>
           </Descriptions.Item>
           <Descriptions.Item label="Lớp Repository">{data.repository_driver}</Descriptions.Item>
@@ -137,6 +139,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ refreshSignal, onDat
           ]}
         />
       </Card>
+
+      <ContentCategoryManager />
+      <PublicationDryRunPanel />
     </div>
   );
 };

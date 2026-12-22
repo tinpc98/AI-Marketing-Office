@@ -32,6 +32,12 @@ import { createAIExecutionService } from './services/aiExecutionService.js';
 import { analyzePostDuplicates } from './services/dedupService.js';
 import { getReviewChecklistIssues } from './services/reviewChecklist.js';
 import { validateCampaign, validateMarketingTask } from './services/taskValidation.js';
+import {
+  readContentCategories,
+  validateContentCategory,
+  writeContentCategories
+} from './services/contentCategoryCatalog.js';
+import { dryRunPublication, getPublicationMode } from './publishing/publicationService.js';
 
 function readPngDimensions(filePath) {
   try {
@@ -250,6 +256,7 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
   const taskValidationContext = () => ({
     fanpages: readAllFanpageFiles(resolvedRoot).map((file) => file.data),
     topics: readTopics(resolvedRoot),
+    contentCategories: readContentCategories(resolvedRoot),
     providers: new Set(aiExec.providers.keys())
   });
 
@@ -259,7 +266,7 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
       const providers = await aiExec.getProvidersHealth();
       res.json({
         ok: true,
-        mode: 'local-v2.1',
+        mode: 'local-v3',
         facebook_connected: false,
         ai_api_enabled: false,
         providers_ready: providers.filter((p) => p.ready).map((p) => p.provider_id),
@@ -342,6 +349,54 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
     res.json({ topics: readTopics(resolvedRoot) });
   });
 
+  app.get('/api/content-categories', (_req, res) => {
+    res.json({ categories: readContentCategories(resolvedRoot) });
+  });
+
+  app.post('/api/content-categories', (req, res) => {
+    const categories = readContentCategories(resolvedRoot);
+    const input = req.body ?? {};
+    const errors = validateContentCategory(input, { existing: categories });
+    if (errors.length) return res.status(400).json({ error: errors.join('; '), errors });
+    const category = {
+      code: String(input.code).trim(),
+      label: String(input.label).trim(),
+      description: String(input.description ?? '').trim(),
+      status: input.status ?? 'active'
+    };
+    writeContentCategories(resolvedRoot, [...categories, category]);
+    return res.status(201).json({ category });
+  });
+
+  app.put('/api/content-categories/:code', (req, res) => {
+    const categories = readContentCategories(resolvedRoot);
+    const current = categories.find((item) => item.code === req.params.code);
+    if (!current) return res.status(404).json({ error: 'Không tìm thấy danh mục nội dung.' });
+    const input = { ...req.body, code: current.code };
+    const errors = validateContentCategory(input, { existing: categories, currentCode: current.code });
+    if (errors.length) return res.status(400).json({ error: errors.join('; '), errors });
+    const category = {
+      ...current,
+      label: String(input.label).trim(),
+      description: String(input.description ?? '').trim(),
+      status: input.status ?? current.status ?? 'active'
+    };
+    writeContentCategories(resolvedRoot, categories.map((item) => item.code === current.code ? category : item));
+    return res.json({ category });
+  });
+
+  app.delete('/api/content-categories/:code', asyncHandler(async (req, res) => {
+    const categories = readContentCategories(resolvedRoot);
+    const category = categories.find((item) => item.code === req.params.code);
+    if (!category) return res.status(404).json({ error: 'Không tìm thấy danh mục nội dung.' });
+    const state = await repository.getState();
+    const taskInUse = (state.tasks ?? []).some((task) => (task.content_category_codes ?? []).includes(category.code));
+    const postInUse = (state.posts ?? []).some((post) => post.content_category_code === category.code);
+    if (taskInUse || postInUse) return res.status(409).json({ error: 'Danh mục đã được dùng trong task hoặc bài viết; hãy chuyển sang inactive.' });
+    writeContentCategories(resolvedRoot, categories.filter((item) => item.code !== category.code));
+    return res.json({ ok: true });
+  }));
+
   // --- AI Execution Engine & Job Queue APIs ---
   app.get(
     '/api/providers',
@@ -373,6 +428,7 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
         goal,
         topics,
         topics_by_page,
+        content_category_codes,
         post_count,
         date_from,
         date_to,
@@ -394,6 +450,7 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
         goal: String(goal).trim(),
         topics: topics_by_page ? undefined : Array.isArray(topics) && topics.length > 0 ? topics : ['football'],
         topics_by_page,
+        content_category_codes,
         post_count: post_count === undefined ? 3 : post_count,
         date_from: date_from || defaultDate,
         date_to: date_to || date_from || defaultDate,
@@ -482,6 +539,7 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
         page_ids,
         topics,
         topics_by_page,
+        content_category_codes,
         post_count,
         date_from,
         date_to,
@@ -509,6 +567,7 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
         goal: cleanText,
         topics: topics_by_page ? undefined : Array.isArray(topics) && topics.length > 0 ? topics : ['football'],
         topics_by_page,
+        content_category_codes,
         post_count: post_count === undefined ? 3 : post_count,
         date_from: date_from || defaultDate,
         date_to: date_to || date_from || defaultDate,
@@ -568,6 +627,7 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
         days,
         date_from,
         content_mix,
+        content_category_codes,
         visual_requirement,
         video_requirement,
         provider_id,
@@ -582,6 +642,7 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
         days,
         date_from: date_from || nowVietnamIso().slice(0, 10),
         content_mix,
+        content_category_codes,
         provider_id: provider_id || 'manual_antigravity',
         max_posts_per_batch
       };
@@ -600,6 +661,7 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
         days: Number(days),
         date_from: campaignInput.date_from,
         content_mix,
+        content_category_codes,
         visual_requirement,
         video_requirement,
         provider_id: provider_id || 'manual_antigravity',
@@ -927,6 +989,7 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
         goal,
         topics,
         topics_by_page,
+        content_category_codes,
         post_count,
         date_from,
         date_to,
@@ -945,6 +1008,7 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
         goal,
         topics,
         topics_by_page,
+        content_category_codes,
         post_count,
         date_from: date_from || defaultDate,
         date_to: date_to || date_from || defaultDate,
@@ -1540,7 +1604,7 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
       post.requires_rereview = false;
       post.history = [
         ...(post.history ?? []),
-        { at: nowVn, action: 'approved', status: 'approved', note: 'Người dùng phê duyệt trong giao diện V2.1 (chưa đăng Facebook).' }
+        { at: nowVn, action: 'approved', status: 'approved', note: 'Người dùng phê duyệt trong giao diện V3 (chưa đăng Facebook).' }
       ];
 
       state.posts[idx] = post;
@@ -1776,6 +1840,28 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
     })
   );
 
+  app.get('/api/publication/status', (_req, res) => {
+    res.json(getPublicationMode());
+  });
+
+  app.post(
+    '/api/publication/dry-run',
+    asyncHandler(async (req, res) => {
+      const uids = req.body?.uids;
+      if (uids !== undefined && (!Array.isArray(uids) || uids.length > 100 || uids.some((uid) => typeof uid !== 'string'))) {
+        return res.status(400).json({ error: 'uids phải là danh sách tối đa 100 ID bài dạng chuỗi.' });
+      }
+      const state = await repository.getState();
+      const result = await dryRunPublication({
+        uids,
+        state,
+        workspaceRoot: resolvedRoot,
+        dataDir: resolvedDataDir
+      });
+      return res.json(result);
+    })
+  );
+
   app.get(
     '/api/analytics',
     asyncHandler(async (_req, res) => {
@@ -1838,7 +1924,7 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
         facebook_integration: {
           connected: false,
           auto_publish: false,
-          note: 'V2.1 chỉ quản lý bản nháp và lịch nội dung dự kiến nội bộ; chưa kết nối Meta Graph API.'
+          note: 'V3 hiện chỉ quản lý bản nháp, kiểm tra dry-run và lịch nội bộ; chưa kết nối Meta Graph API hoặc đăng Facebook.'
         },
         ai_api_mode: 'Provider Adapter (Manual Antigravity + Codex CLI theo tài khoản ChatGPT, không dùng API trả phí)',
         providers,

@@ -1,0 +1,16 @@
+{
+  "version": "1.0",
+  "categories": [
+    { "code": "football-news", "label": "Tin tức bóng đá", "description": "Tin bóng đá có nguồn xác minh và thời điểm kiểm tra." },
+    { "code": "match-result", "label": "Kết quả trận đấu", "description": "Tỷ số và diễn biến đã kết thúc, kèm nguồn thực tế." },
+    { "code": "match-schedule", "label": "Lịch thi đấu", "description": "Lịch đã được xác minh, ghi rõ múi giờ khi cần." },
+    { "code": "standings", "label": "Bảng xếp hạng", "description": "Thứ hạng và số liệu được xác minh tại thời điểm nêu rõ." },
+    { "code": "product-promotion", "label": "Quảng cáo sản phẩm/dịch vụ", "description": "Chỉ dùng giá, ưu đãi, điều kiện và địa bàn đã xác nhận." },
+    { "code": "product-introduction", "label": "Giới thiệu sản phẩm/dịch vụ", "description": "Chỉ nêu thông tin có trong hồ sơ thương hiệu đã xác minh." },
+    { "code": "engagement", "label": "Tăng tương tác", "description": "Câu hỏi và nội dung mời cộng đồng tham gia, không hứa hẹn kết quả." },
+    { "code": "survey", "label": "Khảo sát", "description": "Câu hỏi khảo sát ngắn, rõ mục đích và lựa chọn trả lời." },
+    { "code": "useful-knowledge", "label": "Kiến thức hữu ích", "description": "Hướng dẫn evergreen có nguồn hoặc giới hạn tuyên bố phù hợp." },
+    { "code": "event", "label": "Sự kiện", "description": "Nội dung gắn sự kiện đã xác minh ngày, địa điểm và điều kiện." },
+    { "code": "holiday", "label": "Ngày lễ", "description": "Nội dung theo ngày lễ, không tự tạo chương trình khuyến mại." }
+  ]
+}

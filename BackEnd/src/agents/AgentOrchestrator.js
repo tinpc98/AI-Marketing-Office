@@ -37,6 +37,7 @@ export class AgentOrchestrator {
       goal: payload.goal,
       topics: topicCodes,
       topics_by_page: topicsByPage,
+      content_category_codes: payload.content_category_codes ?? [],
       post_count: Number(payload.post_count),
       date_from: payload.date_from || nowVn.slice(0, 10),
       date_to: payload.date_to || nowVn.slice(0, 10),
@@ -67,6 +68,7 @@ export class AgentOrchestrator {
       goal: task.goal,
       topics: task.topics,
       topics_by_page: task.topics_by_page,
+      content_category_codes: task.content_category_codes,
       post_count: task.post_count,
       date_from: task.date_from,
       date_to: task.date_to,
@@ -114,7 +116,8 @@ export class AgentOrchestrator {
     video_requirement,
     provider_id = 'manual_antigravity',
     max_posts_per_batch = 3,
-    topics_by_page = {}
+    topics_by_page = {},
+    content_category_codes = []
   }) {
     const safeBatchCap = Math.min(Math.max(Number(max_posts_per_batch) || 3, 1), 10);
     const totalPosts = page_ids.length * Number(posts_per_day) * Number(days);
@@ -170,6 +173,7 @@ export class AgentOrchestrator {
           goal: batchGoal,
           topics: topics_by_page[pageId] ?? [],
           topics_by_page: { [pageId]: topics_by_page[pageId] ?? [] },
+          content_category_codes,
           post_count: batchCount,
           date_from,
           date_to: dateToStr,

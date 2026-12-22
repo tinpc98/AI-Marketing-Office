@@ -1,0 +1,14 @@
+{
+  "name": "ai-marketing-office-v3",
+  "version": "3.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node scripts/start-v2.mjs",
+    "test": "npm run test:v1 && npm run test:backend",
+    "test:v1": "node --test scripts/check.test.mjs",
+    "test:backend": "npm --prefix BackEnd test",
+    "lint": "npm --prefix FrontEnd run lint",
+    "build": "npm --prefix FrontEnd run build"
+  }
+}

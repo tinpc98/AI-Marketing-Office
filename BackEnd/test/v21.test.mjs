@@ -33,6 +33,7 @@ function makeSandbox() {
   fs.cpSync(path.join(REAL_ROOT, '.agents', 'skills'), path.join(workspaceRoot, '.agents', 'skills'), { recursive: true });
   fs.copyFileSync(path.join(REAL_ROOT, 'workflows', 'content-pipeline.md'), path.join(workspaceRoot, 'workflows', 'content-pipeline.md'));
   fs.copyFileSync(path.join(REAL_ROOT, 'knowledge', 'topics.json'), path.join(workspaceRoot, 'knowledge', 'topics.json'));
+  fs.copyFileSync(path.join(REAL_ROOT, 'knowledge', 'content-categories.json'), path.join(workspaceRoot, 'knowledge', 'content-categories.json'));
   fs.copyFileSync(path.join(REAL_ROOT, 'knowledge', 'templates', 'fanpage.json'), path.join(workspaceRoot, 'knowledge', 'templates', 'fanpage.json'));
   fs.copyFileSync(path.join(REAL_ROOT, 'knowledge', 'fanpages', 'fpt-football.json'), path.join(workspaceRoot, 'knowledge', 'fanpages', 'fpt-football.json'));
   fs.copyFileSync(path.join(REAL_ROOT, 'scripts', 'check.mjs'), path.join(workspaceRoot, 'scripts', 'check.mjs'));
@@ -648,6 +649,114 @@ test('Marketing task validation rejects invalid scope and formats across API ent
       })
     });
     assert.equal(campaign.status, 400);
+  } finally {
+    await new Promise((resolve) => srv.server.close(resolve));
+    fs.rmSync(sb.tmp, { recursive: true, force: true });
+  }
+});
+
+test('Content category catalog is editable and task prompts keep custom categories separate from standard topics', async () => {
+  const sb = makeSandbox();
+  const srv = await startServer(sb);
+  try {
+    const initial = await apiJson(srv.baseUrl, '/api/content-categories');
+    assert.equal(initial.status, 200);
+    assert.ok(initial.data.categories.some((item) => item.code === 'football-news'));
+
+    const created = await apiJson(srv.baseUrl, '/api/content-categories', {
+      method: 'POST',
+      body: JSON.stringify({ code: 'community-poll', label: 'Khảo sát cộng đồng', description: 'Câu hỏi ngắn, rõ lựa chọn.' })
+    });
+    assert.equal(created.status, 201);
+    const duplicate = await apiJson(srv.baseUrl, '/api/content-categories', {
+      method: 'POST',
+      body: JSON.stringify({ code: 'community-poll', label: 'Trùng mã' })
+    });
+    assert.equal(duplicate.status, 400);
+
+    const task = await apiJson(srv.baseUrl, '/api/tasks', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: 'Khảo sát người hâm mộ',
+        page_ids: ['fpt-football'],
+        goal: 'Xin ý kiến người hâm mộ về nội dung mong muốn.',
+        topics: ['football'],
+        content_category_codes: ['community-poll'],
+        post_count: 1,
+        date_from: '2026-12-23',
+        date_to: '2026-12-23',
+        formats: ['caption']
+      })
+    });
+    assert.equal(task.status, 201);
+    assert.deepEqual(task.data.task.content_category_codes, ['community-poll']);
+    assert.match(task.data.task.prompt_text, /content_category_code/);
+    assert.match(task.data.task.prompt_text, /football/);
+
+    const deleteInUse = await apiJson(srv.baseUrl, '/api/content-categories/community-poll', { method: 'DELETE' });
+    assert.equal(deleteInUse.status, 409);
+    const disabled = await apiJson(srv.baseUrl, '/api/content-categories/community-poll', {
+      method: 'PUT',
+      body: JSON.stringify({ label: 'Khảo sát cộng đồng', description: '', status: 'inactive' })
+    });
+    assert.equal(disabled.status, 200);
+  } finally {
+    await new Promise((resolve) => srv.server.close(resolve));
+    fs.rmSync(sb.tmp, { recursive: true, force: true });
+  }
+});
+
+test('Publication dry-run reports due content gates and never publishes or enables background scheduling', async () => {
+  const sb = makeSandbox();
+  const srv = await startServer(sb);
+  try {
+    const mode = await apiJson(srv.baseUrl, '/api/publication/status');
+    assert.equal(mode.status, 200);
+    assert.equal(mode.data.live_publish_enabled, false);
+    assert.equal(mode.data.facebook_connected, false);
+    assert.equal(mode.data.background_scheduler_enabled, false);
+
+    const state = await srv.repository.getState();
+    state.posts = [{
+      uid: 'post-dry-run',
+      post_id: 'post-dry-run',
+      page_id: 'fpt-football',
+      page_name: 'Page kiểm thử',
+      topic: 'football',
+      topic_label: 'Bóng đá',
+      content_type: 'evergreen',
+      v1_status: 'ready_for_review',
+      v2_status: 'ready_for_review',
+      scheduled_at: '2026-12-20T10:00:00+07:00',
+      original_proposed_at: '2026-12-20T10:00:00+07:00',
+      original_caption: 'Bình chọn đội hình cuối tuần.\n\n#BongDa\n\nlắp wifi FPT liên hệ hotline 0342.582.999',
+      edited_caption: null,
+      source_ids: [],
+      sources: [],
+      v1_visual: { kind: 'brief', description: 'Poster minh họa.', asset_path: null },
+      override_asset_id: null,
+      override_asset_path: null,
+      v1_video_script_path: null,
+      approved_at: null,
+      approved_hash: null,
+      review_checklist: { category: 'evergreen', verified_content_matches_source: true, items: { brand_tone: true, formatting_and_footer: true, asset_rights: 'not_applicable' } }
+    }];
+    await srv.repository.savePosts(state.posts, state._revision);
+
+    const dryRun = await apiJson(srv.baseUrl, '/api/publication/dry-run', { method: 'POST', body: '{}' });
+    assert.equal(dryRun.status, 200);
+    assert.equal(dryRun.data.due_count, 1);
+    assert.equal(dryRun.data.published_count, 0);
+    assert.equal(dryRun.data.network_requests, 0);
+    assert.equal(dryRun.data.items[0].content_eligible, false);
+    assert.ok(dryRun.data.items[0].reasons.some((reason) => reason.includes('approved')));
+    assert.equal((await srv.repository.getState()).posts[0].v2_status, 'ready_for_review');
+
+    const invalid = await apiJson(srv.baseUrl, '/api/publication/dry-run', {
+      method: 'POST',
+      body: JSON.stringify({ uids: Array.from({ length: 101 }, (_, index) => `p-${index}`) })
+    });
+    assert.equal(invalid.status, 400);
   } finally {
     await new Promise((resolve) => srv.server.close(resolve));
     fs.rmSync(sb.tmp, { recursive: true, force: true });

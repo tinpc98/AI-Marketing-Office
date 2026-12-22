@@ -17,7 +17,7 @@ function dateTimeWithinDay(value) {
   return isValidVietnamDateTime(value);
 }
 
-export function validateMarketingTask(input, { fanpages, topics, providers, includeContentMix = false } = {}) {
+export function validateMarketingTask(input, { fanpages, topics, contentCategories, providers, includeContentMix = false } = {}) {
   const errors = [];
   const pageIds = input.page_ids;
   if (!Array.isArray(pageIds) || pageIds.length === 0) errors.push('Phải chọn ít nhất 1 Fanpage.');
@@ -80,6 +80,16 @@ export function validateMarketingTask(input, { fanpages, topics, providers, incl
   const providerId = input.provider_id || 'manual_antigravity';
   if (providers && !providers.has(providerId)) errors.push(`Provider "${providerId}" không được hỗ trợ.`);
 
+  const categoryCodes = input.content_category_codes;
+  if (categoryCodes !== undefined) {
+    const validCategories = new Set((contentCategories ?? []).filter((item) => item.status !== 'inactive').map((item) => item.code));
+    if (!Array.isArray(categoryCodes)) errors.push('Danh mục nội dung phải là danh sách mã.');
+    else {
+      if (new Set(categoryCodes).size !== categoryCodes.length) errors.push('Danh sách danh mục nội dung bị trùng.');
+      for (const code of categoryCodes) if (!validCategories.has(code)) errors.push(`Danh mục nội dung "${code}" không hợp lệ hoặc đã ngừng sử dụng.`);
+    }
+  }
+
   const formats = input.formats;
   if (formats !== undefined) {
     if (!Array.isArray(formats) || formats.length === 0) errors.push('Định dạng đầu ra phải là danh sách không rỗng.');
@@ -131,6 +141,15 @@ export function validateCampaign(input, options = {}) {
   }
   const providerId = input.provider_id || 'manual_antigravity';
   if (options.providers && !options.providers.has(providerId)) errors.push(`Provider "${providerId}" không được hỗ trợ.`);
+
+  if (input.content_category_codes !== undefined) {
+    const validCategories = new Set((options.contentCategories ?? []).filter((item) => item.status !== 'inactive').map((item) => item.code));
+    if (!Array.isArray(input.content_category_codes)) errors.push('Danh mục nội dung phải là danh sách mã.');
+    else {
+      if (new Set(input.content_category_codes).size !== input.content_category_codes.length) errors.push('Danh sách danh mục nội dung bị trùng.');
+      for (const code of input.content_category_codes) if (!validCategories.has(code)) errors.push(`Danh mục nội dung "${code}" không hợp lệ hoặc đã ngừng sử dụng.`);
+    }
+  }
 
   const mix = input.content_mix ?? { news: 0, evergreen: 100, promo: 0 };
   const values = ['news', 'evergreen', 'promo'].map((key) => Number(mix[key] ?? 0));

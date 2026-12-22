@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readAllFanpageFiles } from '../services/v1Reader.js';
+import { readContentCategories } from '../services/contentCategoryCatalog.js';
 
 export class TaskDispatcher {
   constructor({ workspaceRoot, sandboxesRoot }) {
@@ -10,6 +11,11 @@ export class TaskDispatcher {
 
   buildPromptWithMemory({ job, state }) {
     const fanpagesMap = new Map(readAllFanpageFiles(this.workspaceRoot).map((f) => [f.data.id, f.data]));
+    const categoryMap = new Map(readContentCategories(this.workspaceRoot).map((category) => [category.code, category]));
+    const contentCategoryLines = (job.content_category_codes ?? [])
+      .map((code) => categoryMap.get(code))
+      .filter((category) => category && category.status !== 'inactive')
+      .map((category) => `- ${category.code}: ${category.label}${category.description ? ` — ${category.description}` : ''}`);
     const examples = state.content_examples ?? [];
     const pageLines = job.page_ids.map((pid) => {
       const fp = fanpagesMap.get(pid);
@@ -40,6 +46,7 @@ export class TaskDispatcher {
       `- **Fanpage thực hiện**:`,
       ...pageLines,
       `- **Mã chủ đề**: ${(job.topics ?? []).join(', ')}`,
+      `- **Nhóm nội dung yêu cầu**: ${(job.content_category_codes ?? []).join(', ') || 'Linh hoạt theo mục tiêu'}`,
       `- **Số lượng bài**: ${job.post_count} bài`,
       `- **Khoảng thời gian**: ${job.date_from} đến ${job.date_to} (Asia/Ho_Chi_Minh +07:00)`,
       `- **Định dạng**: ${(job.formats ?? ['caption', 'poster']).join(', ')}`,
@@ -61,11 +68,16 @@ export class TaskDispatcher {
       ...pageLines,
       `- Mục tiêu: ${job.goal}`,
       `- Mã chủ đề chuẩn (knowledge/topics.json): ${(job.topics ?? []).join(', ')}`,
+      `- Nhóm nội dung yêu cầu: ${(job.content_category_codes ?? []).join(', ') || 'Linh hoạt theo mục tiêu'}`,
+      ...(contentCategoryLines.length ? ['Danh mục được chọn:', ...contentCategoryLines] : []),
       `- Số lượng: ${job.post_count} bài từ ${job.date_from} đến ${job.date_to} (+07:00)`,
       `- Định dạng: ${(job.formats ?? ['caption', 'poster']).join(', ')}`,
       `- Hình ảnh: ${job.visual_requirement || 'Poster 1080×1080 hoặc visual brief tuân thủ bản quyền'}`,
       `- Video: ${job.video_requirement || 'Không yêu cầu'}`,
       `- Phong cách: ${job.writing_style || 'Theo hồ sơ từng Fanpage'}`,
+      ...(job.content_category_codes?.length ? [
+        'Mỗi bài phải có trường content_category_code bằng một mã đã chọn; trường content_type vẫn chỉ dùng news, evergreen hoặc promo.'
+      ] : []),
       job.extra_notes ? `- Ghi chú thêm: ${job.extra_notes}` : null,
       sampleSnippets.length > 0
         ? `\nMẫu bài được người dùng đánh giá tốt để tham khảo giọng văn (không sao chép nguyên văn):\n${sampleSnippets.join('\n')}`
@@ -114,6 +126,7 @@ export class TaskDispatcher {
     copyIfExists('.agents/skills');
     copyIfExists('workflows/content-pipeline.md');
     copyIfExists('knowledge/topics.json');
+    copyIfExists('knowledge/content-categories.json');
     copyIfExists('knowledge/templates/fanpage.json');
     copyIfExists('scripts/check.mjs');
     copyIfExists('scripts/log-activity.mjs');

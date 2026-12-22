@@ -86,6 +86,14 @@ export function loadTopicsCatalog(topicsPath) {
   return new Set(parsed.topics.map((item) => item?.code).filter((code) => typeof code === 'string' && code.trim()));
 }
 
+export function loadContentCategoryCatalog(categoriesPath) {
+  if (!categoriesPath || !fs.existsSync(categoriesPath)) return null;
+  const parsed = readJson(categoriesPath);
+  if (!parsed || !Array.isArray(parsed.categories)) return null;
+  return new Set(parsed.categories.filter((item) => item?.status !== 'inactive').map((item) => item?.code)
+    .filter((code) => typeof code === 'string' && code.trim()));
+}
+
 export function loadSourcesMap(sourcesPath) {
   if (!sourcesPath || !fs.existsSync(sourcesPath)) return null;
   const parsed = readJson(sourcesPath);
@@ -237,6 +245,7 @@ export function validatePosts(postsFilePath, options = {}) {
   const rootDir = options.rootDir ?? DEFAULT_ROOT;
   const fanpagesDir = options.fanpagesDir ?? path.join(rootDir, 'knowledge', 'fanpages');
   const topicsPath = options.topicsPath ?? path.join(rootDir, 'knowledge', 'topics.json');
+  const contentCategoriesPath = options.contentCategoriesPath ?? path.join(rootDir, 'knowledge', 'content-categories.json');
   const outputDir = options.outputDir === null ? null : (options.outputDir ?? path.join(rootDir, 'output'));
   const baseDir = path.dirname(path.resolve(postsFilePath));
   const sourcesPath = options.sourcesPath ?? path.join(baseDir, 'sources.json');
@@ -251,6 +260,7 @@ export function validatePosts(postsFilePath, options = {}) {
 
   const profiles = loadFanpages(fanpagesDir);
   const catalogTopics = loadTopicsCatalog(topicsPath);
+  const contentCategories = loadContentCategoryCatalog(contentCategoriesPath);
   const sourcesMap = loadSourcesMap(sourcesPath);
   const previousCaptions = collectPreviousCaptions(postsFilePath, outputDir);
 
@@ -292,6 +302,11 @@ export function validatePosts(postsFilePath, options = {}) {
     // Content type
     if (!ALLOWED_CONTENT_TYPES.includes(p.content_type)) {
       fail(`${tag}: invalid content_type (expected news, evergreen, or promo)`);
+    }
+    if (p.content_category_code !== undefined && p.content_category_code !== null) {
+      if (typeof p.content_category_code !== 'string' || !contentCategories?.has(p.content_category_code)) {
+        fail(`${tag}: content_category_code is not present in active content categories`);
+      }
     }
 
     // 4. Valid Vietnam datetime (+07:00)

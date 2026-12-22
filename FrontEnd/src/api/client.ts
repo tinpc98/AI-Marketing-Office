@@ -3,6 +3,7 @@ import type {
   AnalyticsData,
   CalendarData,
   ChatDispatchMessage,
+  ContentCategoryItem,
   ContentExampleItem,
   ContentFeedbackItem,
   DashboardData,
@@ -12,6 +13,8 @@ import type {
   MarketingTask,
   MediaItem,
   PostRecord,
+  PublicationDryRunResult,
+  PublicationMode,
   ProviderHealth,
   ReviewChecklist,
   SettingsData,
@@ -43,6 +46,13 @@ export const api = {
   getDashboard: () => request<DashboardData>('/api/dashboard'),
   getTeam: () => request<{ staff: StaffMember[]; timeline: ActivityEvent[] }>('/api/team'),
   getTopics: () => request<{ topics: TopicItem[] }>('/api/topics'),
+  getContentCategories: () => request<{ categories: ContentCategoryItem[] }>('/api/content-categories'),
+  createContentCategory: (payload: Pick<ContentCategoryItem, 'code' | 'label' | 'description'>) =>
+    request<{ category: ContentCategoryItem }>('/api/content-categories', { method: 'POST', body: JSON.stringify(payload) }),
+  updateContentCategory: (code: string, payload: Pick<ContentCategoryItem, 'label' | 'description' | 'status'>) =>
+    request<{ category: ContentCategoryItem }>(`/api/content-categories/${encodeURIComponent(code)}`, { method: 'PUT', body: JSON.stringify(payload) }),
+  deleteContentCategory: (code: string) =>
+    request<{ ok: boolean }>(`/api/content-categories/${encodeURIComponent(code)}`, { method: 'DELETE' }),
   getProviders: () => request<{ providers: ProviderHealth[] }>('/api/providers'),
   getJobs: () => request<{ jobs: ExecutionJob[]; active_job_id: string | null }>('/api/jobs'),
   confirmJob: (id: string) => request<{ job: ExecutionJob }>(`/api/jobs/${encodeURIComponent(id)}/confirm`, { method: 'POST' }),
@@ -53,6 +63,7 @@ export const api = {
     request_text: string;
     page_ids: string[];
     topics: string[];
+    content_category_codes?: string[];
     post_count: number;
     date_from?: string;
     date_to?: string;
@@ -79,6 +90,7 @@ export const api = {
     video_requirement?: string;
     provider_id?: string;
     max_posts_per_batch?: number;
+    content_category_codes?: string[];
   }) =>
     request<{
       total_planned_posts: number;
@@ -136,6 +148,7 @@ export const api = {
     page_ids: string[];
     goal: string;
     topics: string[];
+    content_category_codes?: string[];
     post_count: number;
     date_from: string;
     date_to: string;
@@ -247,5 +260,10 @@ export const api = {
     return request<CalendarData>(`/api/calendar${qs ? `?${qs}` : ''}`);
   },
   getAnalytics: () => request<AnalyticsData>('/api/analytics'),
+  getPublicationStatus: () => request<PublicationMode>('/api/publication/status'),
+  dryRunPublication: (uids?: string[]) => request<PublicationDryRunResult>('/api/publication/dry-run', {
+    method: 'POST',
+    body: JSON.stringify(uids ? { uids } : {})
+  }),
   getSettings: () => request<SettingsData>('/api/settings')
 };

@@ -30,7 +30,7 @@ import {
 import dayjs from 'dayjs';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
-import type { ActivityEvent, FanpageConfig, MarketingTask, TopicItem } from '../types';
+import type { ActivityEvent, ContentCategoryItem, FanpageConfig, MarketingTask, TopicItem } from '../types';
 import { JobStatusTag } from '../components/StatusTag';
 
 interface TasksPageProps {
@@ -42,6 +42,7 @@ export const TasksPage: React.FC<TasksPageProps> = ({ refreshSignal, onDataChang
   const [tasks, setTasks] = useState<MarketingTask[]>([]);
   const [fanpages, setFanpages] = useState<FanpageConfig[]>([]);
   const [topics, setTopics] = useState<TopicItem[]>([]);
+  const [contentCategories, setContentCategories] = useState<ContentCategoryItem[]>([]);
   const [activities, setActivities] = useState<ActivityEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [createOpen, setCreateOpen] = useState(false);
@@ -66,15 +67,17 @@ export const TasksPage: React.FC<TasksPageProps> = ({ refreshSignal, onDataChang
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [tRes, fpRes, topRes, teamRes] = await Promise.all([
+      const [tRes, fpRes, topRes, categoryRes, teamRes] = await Promise.all([
         api.getTasks(),
         api.getFanpages(),
         api.getTopics(),
+        api.getContentCategories(),
         api.getTeam()
       ]);
       setTasks(tRes.tasks);
       setFanpages(fpRes.fanpages.filter((f) => f.status !== 'inactive'));
       setTopics(topRes.topics);
+      setContentCategories(categoryRes.categories.filter((category) => category.status !== 'inactive'));
       setActivities(teamRes.staff.flatMap((s) => s.history));
     } catch (err) {
       message.error(err instanceof Error ? err.message : 'Lỗi tải danh sách nhiệm vụ');
@@ -97,6 +100,7 @@ export const TasksPage: React.FC<TasksPageProps> = ({ refreshSignal, onDataChang
         page_ids: vals.page_ids,
         goal: vals.goal,
         topics: vals.topics,
+        content_category_codes: vals.content_category_codes ?? [],
         post_count: Number(vals.post_count),
         date_from: fromD.format('YYYY-MM-DD'),
         date_to: toD.format('YYYY-MM-DD'),
@@ -134,6 +138,7 @@ export const TasksPage: React.FC<TasksPageProps> = ({ refreshSignal, onDataChang
           evergreen: Number(vals.mix_evergreen ?? 40),
           promo: Number(vals.mix_promo ?? 30)
         },
+        content_category_codes: vals.content_category_codes ?? [],
         visual_requirement: vals.visual_requirement,
         video_requirement: vals.video_requirement,
         max_posts_per_batch: Number(vals.max_posts_per_batch ?? 3)
@@ -368,6 +373,14 @@ export const TasksPage: React.FC<TasksPageProps> = ({ refreshSignal, onDataChang
               <Select mode="multiple" options={topics.map((t) => ({ value: t.code, label: `${t.label} (${t.code})` }))} />
             </Form.Item>
           </div>
+          <Form.Item name="content_category_codes" label="Nhóm nội dung">
+            <Select
+              mode="multiple"
+              allowClear
+              placeholder="Để trống nếu muốn AI tự phân bổ"
+              options={contentCategories.map((category) => ({ value: category.code, label: category.label }))}
+            />
+          </Form.Item>
           <Form.Item name="goal" label="Mục tiêu Marketing" rules={[{ required: true }]}>
             <Input.TextArea rows={2} placeholder="vd: Ưu tiên nội dung tăng tương tác và quảng cáo dịch vụ Internet gia đình" />
           </Form.Item>
@@ -427,6 +440,14 @@ export const TasksPage: React.FC<TasksPageProps> = ({ refreshSignal, onDataChang
           </Form.Item>
           <Form.Item name="page_ids" label="Chọn các Fanpage" rules={[{ required: true }]}>
             <Select mode="multiple" options={fanpages.map((fp) => ({ value: fp.id, label: `${fp.name} (${fp.id})` }))} />
+          </Form.Item>
+          <Form.Item name="content_category_codes" label="Nhóm nội dung cho các batch">
+            <Select
+              mode="multiple"
+              allowClear
+              placeholder="Để trống nếu muốn AI tự phân bổ"
+              options={contentCategories.map((category) => ({ value: category.code, label: category.label }))}
+            />
           </Form.Item>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-x-3">
             <Form.Item name="posts_per_day" label="Số bài / ngày" rules={[{ required: true }]}>

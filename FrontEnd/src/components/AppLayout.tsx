@@ -104,7 +104,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onSyncCompleted 
             {!collapsed && (
               <div className="overflow-hidden">
                 <div className="text-white font-semibold text-sm truncate">AI Marketing Office</div>
-                <div className="text-slate-400 text-xs truncate">Phiên bản V2.1 · Local</div>
+                <div className="text-slate-400 text-xs truncate">Phiên bản V3 · Local</div>
               </div>
             )}
           </div>
@@ -116,7 +116,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onSyncCompleted 
           open={mobileOpen}
           onClose={() => setMobileOpen(false)}
           styles={{ body: { padding: 0, background: '#0f172a' }, header: { background: '#0f172a', color: '#fff' } }}
-          title={<span className="text-white font-semibold">AI Marketing Office V2.1</span>}
+          title={<span className="text-white font-semibold">AI Marketing Office V3</span>}
           width={256}
         >
           {menuContent}
@@ -149,7 +149,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onSyncCompleted 
               />
             )}
             <Typography.Text strong className="text-slate-800 hidden sm:inline">
-              {MENU_ITEMS.find((m) => m.key === location.pathname)?.label ?? 'AI Marketing Office V2.1'}
+              {MENU_ITEMS.find((m) => m.key === location.pathname)?.label ?? 'AI Marketing Office V3'}
             </Typography.Text>
           </Space>
 
