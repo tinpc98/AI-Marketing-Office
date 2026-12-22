@@ -5,6 +5,7 @@ import {
   TeamOutlined,
   FacebookOutlined,
   CarryOutOutlined,
+  MessageOutlined,
   FileTextOutlined,
   PictureOutlined,
   CalendarOutlined,
@@ -23,9 +24,10 @@ const { useBreakpoint } = Grid;
 
 const MENU_ITEMS = [
   { key: '/', icon: <DashboardOutlined />, label: 'Tổng quan' },
+  { key: '/dispatch', icon: <MessageOutlined />, label: 'Giao việc Trưởng phòng' },
   { key: '/team', icon: <TeamOutlined />, label: 'Phòng Marketing AI' },
   { key: '/fanpages', icon: <FacebookOutlined />, label: 'Quản lý Fanpage' },
-  { key: '/tasks', icon: <CarryOutOutlined />, label: 'Nhiệm vụ Marketing' },
+  { key: '/tasks', icon: <CarryOutOutlined />, label: 'Nhiệm vụ & Hàng loạt' },
   { key: '/content', icon: <FileTextOutlined />, label: 'Kho Content' },
   { key: '/media', icon: <PictureOutlined />, label: 'Kho hình ảnh & video' },
   { key: '/calendar', icon: <CalendarOutlined />, label: 'Lịch nội dung' },
@@ -89,7 +91,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onSyncCompleted 
           collapsed={collapsed}
           onCollapse={setCollapsed}
           trigger={null}
-          width={248}
+          width={252}
           style={{ position: 'sticky', top: 0, height: '100vh', overflow: 'auto' }}
         >
           <div className="flex items-center gap-3 px-4 py-4 border-b border-slate-800">
@@ -102,7 +104,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onSyncCompleted 
             {!collapsed && (
               <div className="overflow-hidden">
                 <div className="text-white font-semibold text-sm truncate">AI Marketing Office</div>
-                <div className="text-slate-400 text-xs truncate">Phiên bản V2 · Local</div>
+                <div className="text-slate-400 text-xs truncate">Phiên bản V2.1 · Local</div>
               </div>
             )}
           </div>
@@ -114,7 +116,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onSyncCompleted 
           open={mobileOpen}
           onClose={() => setMobileOpen(false)}
           styles={{ body: { padding: 0, background: '#0f172a' }, header: { background: '#0f172a', color: '#fff' } }}
-          title={<span className="text-white font-semibold">AI Marketing Office V2</span>}
+          title={<span className="text-white font-semibold">AI Marketing Office V2.1</span>}
           width={256}
         >
           {menuContent}
@@ -147,7 +149,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onSyncCompleted 
               />
             )}
             <Typography.Text strong className="text-slate-800 hidden sm:inline">
-              {MENU_ITEMS.find((m) => m.key === location.pathname)?.label ?? 'AI Marketing Office V2'}
+              {MENU_ITEMS.find((m) => m.key === location.pathname)?.label ?? 'AI Marketing Office V2.1'}
             </Typography.Text>
           </Space>
 

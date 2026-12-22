@@ -3,12 +3,16 @@ import {
   Alert,
   Button,
   Card,
+  Checkbox,
   Descriptions,
   Drawer,
+  Empty,
   Form,
   Input,
   InputNumber,
   Modal,
+  Popconfirm,
+  Progress,
   Select,
   Space,
   Switch,
@@ -24,10 +28,13 @@ import {
   CopyOutlined,
   EyeOutlined,
   StopOutlined,
-  CheckCircleOutlined
+  CheckCircleOutlined,
+  UploadOutlined,
+  DownloadOutlined,
+  SettingOutlined
 } from '@ant-design/icons';
 import { api } from '../api/client';
-import type { FanpageConfig, TopicItem } from '../types';
+import type { ContentExampleItem, FanpageConfig, TopicItem } from '../types';
 
 interface FanpagesPageProps {
   refreshSignal: number;
@@ -47,29 +54,50 @@ function joinLines(arr?: string[]): string {
 
 export const FanpagesPage: React.FC<FanpagesPageProps> = ({ refreshSignal, onDataChanged }) => {
   const [fanpages, setFanpages] = useState<FanpageConfig[]>([]);
+  const [groups, setGroups] = useState<string[]>([]);
   const [topics, setTopics] = useState<TopicItem[]>([]);
   const [template, setTemplate] = useState<FanpageConfig | null>(null);
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState('');
   const [topicFilter, setTopicFilter] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<string>('');
+  const [groupFilter, setGroupFilter] = useState<string>('');
+  const [incompleteOnly, setIncompleteOnly] = useState(false);
+  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
+
   const [detailPage, setDetailPage] = useState<FanpageConfig | null>(null);
+  const [detailExamples, setDetailExamples] = useState<ContentExampleItem[]>([]);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingPage, setEditingPage] = useState<FanpageConfig | null>(null);
   const [cloneSource, setCloneSource] = useState<FanpageConfig | null>(null);
   const [cloneId, setCloneId] = useState('');
   const [cloneName, setCloneName] = useState('');
   const [saving, setSaving] = useState(false);
+
+  const [importOpen, setImportOpen] = useState(false);
+  const [importFormat, setImportFormat] = useState<'csv' | 'json'>('csv');
+  const [importText, setImportText] = useState('');
+  const [importing, setImporting] = useState(false);
+
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [batchForm] = Form.useForm();
   const [form] = Form.useForm();
 
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
       const [fpRes, topicRes] = await Promise.all([
-        api.getFanpages({ q: q || undefined, topic: topicFilter || undefined, status: statusFilter || undefined }),
+        api.getFanpages({
+          q: q || undefined,
+          topic: topicFilter || undefined,
+          status: statusFilter || undefined,
+          group: groupFilter || undefined,
+          incomplete: incompleteOnly || undefined
+        }),
         api.getTopics()
       ]);
       setFanpages(fpRes.fanpages);
+      setGroups(fpRes.groups ?? []);
       setTemplate(fpRes.template);
       setTopics(topicRes.topics);
     } catch (err) {
@@ -77,11 +105,21 @@ export const FanpagesPage: React.FC<FanpagesPageProps> = ({ refreshSignal, onDat
     } finally {
       setLoading(false);
     }
-  }, [q, topicFilter, statusFilter]);
+  }, [q, topicFilter, statusFilter, groupFilter, incompleteOnly]);
 
   useEffect(() => {
     void loadData();
   }, [loadData, refreshSignal]);
+
+  const openDetail = async (fp: FanpageConfig) => {
+    setDetailPage(fp);
+    try {
+      const mem = await api.getContentMemory({ page_id: fp.id });
+      setDetailExamples(mem.examples);
+    } catch {
+      setDetailExamples([]);
+    }
+  };
 
   const openCreateModal = () => {
     setEditingPage(null);
@@ -89,6 +127,7 @@ export const FanpagesPage: React.FC<FanpagesPageProps> = ({ refreshSignal, onDat
     form.setFieldsValue({
       id: '',
       name: '',
+      group: 'Chung',
       name_verified: false,
       status: 'active',
       facebook_url: '',
@@ -150,6 +189,7 @@ export const FanpagesPage: React.FC<FanpagesPageProps> = ({ refreshSignal, onDat
     form.setFieldsValue({
       id: fp.id,
       name: fp.name,
+      group: fp.group || 'Chung',
       name_verified: fp.name_verified,
       status: fp.status,
       facebook_url: fp.facebook_url ?? '',
@@ -224,6 +264,7 @@ export const FanpagesPage: React.FC<FanpagesPageProps> = ({ refreshSignal, onDat
       const payload: Partial<FanpageConfig> = {
         id: vals.id.trim().toLowerCase(),
         name: vals.name.trim(),
+        group: vals.group?.trim() || 'Chung',
         name_verified: Boolean(vals.name_verified),
         status: vals.status,
         facebook_url: vals.facebook_url?.trim() || null,
@@ -346,29 +387,87 @@ export const FanpagesPage: React.FC<FanpagesPageProps> = ({ refreshSignal, onDat
     }
   };
 
+  const handleImportSubmit = async () => {
+    if (!importText.trim()) {
+      message.error('Vui lòng dán nội dung CSV hoặc JSON');
+      return;
+    }
+    setImporting(true);
+    try {
+      const res = await api.importFanpages({ format: importFormat, content: importText });
+      if (res.rejected_count > 0) {
+        message.warning(
+          `Đã nhập ${res.imported_count} Fanpage; từ chối ${res.rejected_count} dòng (${res.rejected
+            .map((r) => `Dòng ${r.row}: ${r.errors.join(', ')}`)
+            .join(' | ')})`
+        );
+      } else {
+        message.success(`Nhập thành công ${res.imported_count} Fanpage.`);
+      }
+      setImportOpen(false);
+      setImportText('');
+      await loadData();
+      onDataChanged();
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : 'Lỗi nhập danh sách Fanpage');
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const handleBatchUpdate = async () => {
+    try {
+      const vals = await batchForm.validateFields();
+      const patch: Record<string, unknown> = {};
+      if (vals.group) patch.group = vals.group;
+      if (vals.status) patch.status = vals.status;
+      if (typeof vals.posts_per_day === 'number') patch.posts_per_day = vals.posts_per_day;
+      if (typeof vals.max_hashtags === 'number') patch.max_hashtags = vals.max_hashtags;
+      if (vals.forbid_markdown_bold !== undefined) patch.forbid_markdown_bold = vals.forbid_markdown_bold;
+
+      const res = await api.batchUpdateFanpages(selectedRowKeys.map(String), patch);
+      message.success(`Đã cập nhật hàng loạt ${res.updated_count} Fanpage.`);
+      setBatchOpen(false);
+      batchForm.resetFields();
+      setSelectedRowKeys([]);
+      await loadData();
+      onDataChanged();
+    } catch (err) {
+      if (err instanceof Error) message.error(err.message);
+    }
+  };
+
   return (
     <div className="space-y-4">
       <Alert
         type="info"
         showIcon
-        message="Quản lý Bộ nhớ thương hiệu (Schema 2.0) — Sẵn sàng mở rộng 10–100 Fanpage"
-        description="Mỗi Fanpage lưu tại knowledge/fanpages/<id>.json để đồng bộ trực tiếp với bộ Skills Antigravity. Các trường chưa xác nhận được đánh dấu rõ ràng để AI không bịa dữ liệu."
+        message="Quản lý Bộ nhớ thương hiệu (Schema 2.0) — Hỗ trợ mở rộng 10–100 Fanpage"
+        description="Hỗ trợ phân nhóm, kiểm tra trùng ID/URL Facebook, nhập hàng loạt từ CSV/JSON, đánh giá mức độ hoàn thiện hồ sơ và lưu kho Content Examples riêng từng Fanpage."
       />
 
       <Card>
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <Space wrap>
             <Input.Search
-              placeholder="Tìm theo ID, tên, ghi chú..."
+              placeholder="Tìm theo ID, tên, nhóm..."
               allowClear
-              style={{ width: 250 }}
+              style={{ width: 220 }}
               value={q}
               onChange={(e) => setQ(e.target.value)}
             />
             <Select
               allowClear
-              placeholder="Lọc theo chủ đề"
-              style={{ width: 170 }}
+              placeholder="Nhóm Fanpage"
+              style={{ width: 160 }}
+              value={groupFilter || undefined}
+              onChange={(v) => setGroupFilter(v ?? '')}
+              options={groups.map((g) => ({ value: g, label: g }))}
+            />
+            <Select
+              allowClear
+              placeholder="Lọc chủ đề"
+              style={{ width: 160 }}
               value={topicFilter || undefined}
               onChange={(v) => setTopicFilter(v ?? '')}
               options={topics.map((t) => ({ value: t.code, label: `${t.label} (${t.code})` }))}
@@ -376,7 +475,7 @@ export const FanpagesPage: React.FC<FanpagesPageProps> = ({ refreshSignal, onDat
             <Select
               allowClear
               placeholder="Trạng thái"
-              style={{ width: 150 }}
+              style={{ width: 140 }}
               value={statusFilter || undefined}
               onChange={(v) => setStatusFilter(v ?? '')}
               options={[
@@ -385,24 +484,42 @@ export const FanpagesPage: React.FC<FanpagesPageProps> = ({ refreshSignal, onDat
                 { value: 'inactive', label: 'Ngừng sử dụng' }
               ]}
             />
+            <Checkbox checked={incompleteOnly} onChange={(e) => setIncompleteOnly(e.target.checked)}>
+              Thiếu thông tin
+            </Checkbox>
           </Space>
 
-          <Button type="primary" icon={<PlusOutlined />} onClick={openCreateModal}>
-            Thêm Fanpage
-          </Button>
+          <Space wrap>
+            {selectedRowKeys.length > 0 && (
+              <Button icon={<SettingOutlined />} onClick={() => setBatchOpen(true)}>
+                Sửa hàng loạt ({selectedRowKeys.length})
+              </Button>
+            )}
+            <Button icon={<UploadOutlined />} onClick={() => setImportOpen(true)}>
+              Nhập CSV / JSON
+            </Button>
+            <Button icon={<DownloadOutlined />} href={api.getFanpageExportUrl('csv')}>
+              Xuất CSV
+            </Button>
+            <Button type="primary" icon={<PlusOutlined />} onClick={openCreateModal}>
+              Thêm Fanpage
+            </Button>
+          </Space>
         </div>
 
         <Table<FanpageConfig>
           rowKey="id"
           loading={loading}
           dataSource={fanpages}
-          scroll={{ x: 960 }}
+          pagination={{ pageSize: 10 }}
+          rowSelection={{ selectedRowKeys, onChange: setSelectedRowKeys }}
+          scroll={{ x: 1060 }}
           columns={[
             {
-              title: 'Fanpage',
+              title: 'Fanpage & Phân nhóm',
               render: (_, fp) => (
                 <div>
-                  <div className="font-semibold text-slate-800 flex items-center gap-2">
+                  <div className="font-semibold text-slate-800 flex items-center gap-2 flex-wrap">
                     <span
                       className="inline-block w-3 h-3 rounded-full border border-slate-200"
                       style={{ backgroundColor: fp.brand_colors?.primary || '#cbd5e1' }}
@@ -410,7 +527,21 @@ export const FanpagesPage: React.FC<FanpagesPageProps> = ({ refreshSignal, onDat
                     {fp.name}
                     {!fp.name_verified && <Tag color="gold">Tên chưa xác nhận</Tag>}
                   </div>
-                  <div className="font-mono text-xs text-slate-500">ID: {fp.id}</div>
+                  <div className="text-xs text-slate-500 mt-0.5">
+                    <span className="font-mono">ID: {fp.id}</span> · <Tag>{fp.group || 'Chung'}</Tag>
+                  </div>
+                </div>
+              )
+            },
+            {
+              title: 'Hoàn thiện hồ sơ',
+              width: 190,
+              render: (_, fp) => (
+                <div className="text-xs">
+                  <Progress percent={fp.completeness?.score_percent ?? 0} size="small" strokeColor="#F37021" />
+                  <div className="text-[11px] text-slate-500">
+                    Thiếu {fp.completeness?.missing_fields?.length ?? 0} mục xác minh
+                  </div>
                 </div>
               )
             },
@@ -427,14 +558,14 @@ export const FanpagesPage: React.FC<FanpagesPageProps> = ({ refreshSignal, onDat
               )
             },
             {
-              title: 'Quy tắc nổi bật',
+              title: 'Quy tắc & Bộ nhớ',
               render: (_, fp) => (
                 <div className="text-xs space-y-1">
                   <div>
                     Markdown đậm: {fp.formatting_rules?.forbid_markdown_bold ? <Tag color="red">Cấm **</Tag> : <Tag>Cho phép</Tag>}
                   </div>
-                  <div>
-                    Footer: {fp.footer?.text ? <span className="font-mono">{fp.footer.text}</span> : <span className="text-slate-400">Không</span>}
+                  <div className="text-slate-500">
+                    Bài sync: <strong>{fp.post_count ?? 0}</strong> · Mẫu hay: <strong>{fp.examples_count ?? 0}</strong>
                   </div>
                 </div>
               )
@@ -442,7 +573,7 @@ export const FanpagesPage: React.FC<FanpagesPageProps> = ({ refreshSignal, onDat
             {
               title: 'Trạng thái',
               dataIndex: 'status',
-              width: 130,
+              width: 120,
               render: (s: string) =>
                 s === 'inactive' ? (
                   <Tag color="default">Ngừng sử dụng</Tag>
@@ -453,17 +584,11 @@ export const FanpagesPage: React.FC<FanpagesPageProps> = ({ refreshSignal, onDat
                 )
             },
             {
-              title: 'Bài đã sync',
-              dataIndex: 'post_count',
-              width: 95,
-              render: (c: number) => <span className="font-semibold">{c ?? 0}</span>
-            },
-            {
               title: 'Thao tác',
               width: 240,
               render: (_, fp) => (
                 <Space size="small" wrap>
-                  <Button size="small" icon={<EyeOutlined />} onClick={() => setDetailPage(fp)}>
+                  <Button size="small" icon={<EyeOutlined />} onClick={() => openDetail(fp)}>
                     Chi tiết
                   </Button>
                   <Button size="small" icon={<EditOutlined />} onClick={() => openEditModal(fp)}>
@@ -480,14 +605,18 @@ export const FanpagesPage: React.FC<FanpagesPageProps> = ({ refreshSignal, onDat
                   >
                     Sao chép
                   </Button>
-                  <Button
-                    size="small"
-                    danger={fp.status !== 'inactive'}
-                    icon={fp.status === 'inactive' ? <CheckCircleOutlined /> : <StopOutlined />}
-                    onClick={() => handleToggleStatus(fp)}
+                  <Popconfirm
+                    title={fp.status === 'inactive' ? 'Kích hoạt lại Fanpage?' : 'Ngừng sử dụng Fanpage này?'}
+                    onConfirm={() => handleToggleStatus(fp)}
                   >
-                    {fp.status === 'inactive' ? 'Bật lại' : 'Ngừng'}
-                  </Button>
+                    <Button
+                      size="small"
+                      danger={fp.status !== 'inactive'}
+                      icon={fp.status === 'inactive' ? <CheckCircleOutlined /> : <StopOutlined />}
+                    >
+                      {fp.status === 'inactive' ? 'Bật lại' : 'Ngừng'}
+                    </Button>
+                  </Popconfirm>
                 </Space>
               )
             }
@@ -496,53 +625,154 @@ export const FanpagesPage: React.FC<FanpagesPageProps> = ({ refreshSignal, onDat
       </Card>
 
       <Drawer
-        width={760}
+        width={780}
         open={Boolean(detailPage)}
         onClose={() => setDetailPage(null)}
         title={detailPage ? `Hồ sơ thương hiệu: ${detailPage.name}` : ''}
       >
         {detailPage && (
-          <Descriptions bordered size="small" column={1}>
-            <Descriptions.Item label="ID nội bộ">
-              <code>{detailPage.id}</code>
-            </Descriptions.Item>
-            <Descriptions.Item label="Xác nhận tên thật">
-              {detailPage.name_verified ? <Tag color="green">Đã xác nhận</Tag> : <Tag color="gold">Chưa xác nhận</Tag>}
-            </Descriptions.Item>
-            <Descriptions.Item label="URL Facebook">{detailPage.facebook_url || 'Chưa gắn'}</Descriptions.Item>
-            <Descriptions.Item label="Đối tượng khách hàng">
-              {detailPage.audience?.verified ? <Tag color="green">Đã xác nhận</Tag> : <Tag color="gold">Chưa xác nhận</Tag>}{' '}
-              {detailPage.audience?.summary || 'Chưa có dữ liệu'}
-            </Descriptions.Item>
-            <Descriptions.Item label="Khu vực hoạt động">
-              {detailPage.service_area?.verified ? <Tag color="green">Đã xác nhận</Tag> : <Tag color="gold">Chưa xác nhận</Tag>}{' '}
-              {detailPage.service_area?.areas?.join(', ') || 'Chưa xác nhận'}
-            </Descriptions.Item>
-            <Descriptions.Item label="Hotline xác nhận">
-              {detailPage.cta_rules?.verified_contacts?.map((c) => `${c.value} (${c.label})`).join(', ') || 'Chưa có'}
-            </Descriptions.Item>
-            <Descriptions.Item label="Màu nhận diện & Logo">
-              Chính: <code>{detailPage.brand_colors?.primary || 'N/A'}</code> · Phụ: <code>{detailPage.brand_colors?.secondary || 'N/A'}</code> ·
-              Quyền Logo: {detailPage.logo?.rights_verified ? <Tag color="green">Đã xác nhận</Tag> : <Tag color="red">Chưa cấp quyền</Tag>}
-            </Descriptions.Item>
-            <Descriptions.Item label="Footer & Phạm vi">
-              <code>{detailPage.footer?.text || '(Trống)'}</code> · Scope: <code>{JSON.stringify(detailPage.footer?.scope)}</code>
-            </Descriptions.Item>
-            <Descriptions.Item label="Ưu đãi / Gói cước">
-              {detailPage.offers?.verified ? <Tag color="green">Đã xác nhận</Tag> : <Tag color="gold">Chưa xác nhận</Tag>}{' '}
-              {detailPage.offers?.items?.length ? `${detailPage.offers.items.length} mục` : 'Chưa có gói cước/ưu đãi xác nhận'}
-            </Descriptions.Item>
-            <Descriptions.Item label="Nguồn tham khảo">
-              {detailPage.approved_sources?.verified ? <Tag color="green">Đã xác nhận</Tag> : <Tag color="gold">Chưa cấu hình cố định</Tag>}{' '}
-              {detailPage.approved_sources?.domains?.join(', ')}
-            </Descriptions.Item>
-            <Descriptions.Item label="Lịch đề xuất">
-              {detailPage.suggested_times?.slots?.join(', ')} ({detailPage.suggested_times?.posts_per_day ?? 1} bài/ngày)
-            </Descriptions.Item>
-            <Descriptions.Item label="Nội dung bị cấm">{detailPage.prohibited_content?.join(' | ') || 'Chưa có'}</Descriptions.Item>
-          </Descriptions>
+          <div className="space-y-5">
+            {detailPage.completeness && detailPage.completeness.missing_fields.length > 0 && (
+              <Alert
+                type="warning"
+                showIcon
+                message={`Hồ sơ hoàn thiện ${detailPage.completeness.score_percent}% — Vẫn có thể tạo bản nháp nhưng cần cảnh báo các trường thiếu`}
+                description={`Thiếu xác minh: ${detailPage.completeness.missing_fields.join(', ')}`}
+              />
+            )}
+
+            <Descriptions bordered size="small" column={1}>
+              <Descriptions.Item label="ID & Nhóm">
+                <code>{detailPage.id}</code> · <Tag>{detailPage.group || 'Chung'}</Tag>
+              </Descriptions.Item>
+              <Descriptions.Item label="URL Facebook">{detailPage.facebook_url || 'Chưa gắn'}</Descriptions.Item>
+              <Descriptions.Item label="Đối tượng khách hàng">
+                {detailPage.audience?.verified ? <Tag color="green">Đã xác nhận</Tag> : <Tag color="gold">Chưa xác nhận</Tag>}{' '}
+                {detailPage.audience?.summary || 'Chưa có dữ liệu'}
+              </Descriptions.Item>
+              <Descriptions.Item label="Khu vực hoạt động">
+                {detailPage.service_area?.verified ? <Tag color="green">Đã xác nhận</Tag> : <Tag color="gold">Chưa xác nhận</Tag>}{' '}
+                {detailPage.service_area?.areas?.join(', ') || 'Chưa xác nhận'}
+              </Descriptions.Item>
+              <Descriptions.Item label="Hotline xác nhận">
+                {detailPage.cta_rules?.verified_contacts?.map((c) => `${c.value} (${c.label})`).join(', ') || 'Chưa có'}
+              </Descriptions.Item>
+              <Descriptions.Item label="Màu nhận diện & Logo">
+                Chính: <code>{detailPage.brand_colors?.primary || 'N/A'}</code> · Phụ: <code>{detailPage.brand_colors?.secondary || 'N/A'}</code> ·
+                Quyền Logo: {detailPage.logo?.rights_verified ? <Tag color="green">Đã xác nhận</Tag> : <Tag color="red">Chưa cấp quyền</Tag>}
+              </Descriptions.Item>
+              <Descriptions.Item label="Footer & Phạm vi">
+                <code>{detailPage.footer?.text || '(Trống)'}</code> · Scope: <code>{JSON.stringify(detailPage.footer?.scope)}</code>
+              </Descriptions.Item>
+              <Descriptions.Item label="Ưu đãi / Gói cước">
+                {detailPage.offers?.verified ? <Tag color="green">Đã xác nhận</Tag> : <Tag color="gold">Chưa xác nhận</Tag>}{' '}
+                {detailPage.offers?.items?.length ? `${detailPage.offers.items.length} mục` : 'Chưa có gói cước/ưu đãi xác nhận'}
+              </Descriptions.Item>
+              <Descriptions.Item label="Nội dung bị cấm">{detailPage.prohibited_content?.join(' | ') || 'Chưa có'}</Descriptions.Item>
+            </Descriptions>
+
+            <div>
+              <Typography.Title level={5}>Kho Content Examples riêng của Fanpage ({detailExamples.length})</Typography.Title>
+              {detailExamples.length === 0 ? (
+                <Empty description="Chưa có bài mẫu yêu thích nào cho Fanpage này." />
+              ) : (
+                <div className="space-y-2">
+                  {detailExamples.map((ex) => (
+                    <Card key={ex.id} size="small">
+                      <div className="flex justify-between items-center text-xs mb-1">
+                        <Tag color="green">{ex.rating}</Tag>
+                        <span className="font-mono text-slate-400">{ex.created_at}</span>
+                      </div>
+                      <div className="text-xs whitespace-pre-wrap">{ex.caption}</div>
+                    </Card>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
         )}
       </Drawer>
+
+      <Modal
+        width={720}
+        open={importOpen}
+        title="Nhập nhiều Fanpage từ CSV hoặc JSON"
+        onCancel={() => setImportOpen(false)}
+        onOk={handleImportSubmit}
+        confirmLoading={importing}
+        okText="Kiểm tra & Nhập Fanpage"
+      >
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Select
+              value={importFormat}
+              onChange={(v) => setImportFormat(v)}
+              style={{ width: 180 }}
+              options={[
+                { value: 'csv', label: 'Định dạng CSV' },
+                { value: 'json', label: 'Định dạng JSON' }
+              ]}
+            />
+            <Space>
+              <Button size="small" icon={<DownloadOutlined />} href={api.getFanpageTemplateUrl('csv')}>
+                Tải template CSV
+              </Button>
+              <Button size="small" icon={<DownloadOutlined />} href={api.getFanpageTemplateUrl('json')}>
+                Tải template JSON
+              </Button>
+            </Space>
+          </div>
+          <Input.TextArea
+            rows={10}
+            value={importText}
+            onChange={(e) => setImportText(e.target.value)}
+            className="font-mono text-xs"
+            placeholder={
+              importFormat === 'csv'
+                ? 'id,name,name_verified,group,status,facebook_url,topics,hotline,primary_color,secondary_color,forbid_markdown_bold,footer_text,footer_scope,voice'
+                : '[{"id":"page-01","name":"Tên page","topics":[{"code":"football","label":"Bóng đá"}]}]'
+            }
+          />
+        </div>
+      </Modal>
+
+      <Modal
+        open={batchOpen}
+        title={`Chỉnh sửa hàng loạt (${selectedRowKeys.length} Fanpage)`}
+        onCancel={() => setBatchOpen(false)}
+        onOk={handleBatchUpdate}
+        okText="Áp dụng"
+      >
+        <Form form={batchForm} layout="vertical" size="small">
+          <Form.Item name="group" label="Đổi nhóm Fanpage (bỏ trống nếu giữ nguyên)">
+            <Input placeholder="vd: Nhóm Bóng Đá" />
+          </Form.Item>
+          <Form.Item name="status" label="Đổi trạng thái">
+            <Select
+              allowClear
+              options={[
+                { value: 'active', label: 'Đang dùng' },
+                { value: 'inactive', label: 'Ngừng sử dụng' }
+              ]}
+            />
+          </Form.Item>
+          <Form.Item name="posts_per_day" label="Số bài mỗi ngày">
+            <InputNumber min={1} max={10} style={{ width: '100%' }} />
+          </Form.Item>
+          <Form.Item name="max_hashtags" label="Hashtag tối đa">
+            <InputNumber min={0} max={30} style={{ width: '100%' }} />
+          </Form.Item>
+          <Form.Item name="forbid_markdown_bold" label="Cấm Markdown **in đậm**">
+            <Select
+              allowClear
+              options={[
+                { value: true, label: 'Cấm **' },
+                { value: false, label: 'Cho phép **' }
+              ]}
+            />
+          </Form.Item>
+        </Form>
+      </Modal>
 
       <Modal
         open={Boolean(cloneSource)}
@@ -586,6 +816,9 @@ export const FanpagesPage: React.FC<FanpagesPageProps> = ({ refreshSignal, onDat
                     <Form.Item name="name" label="Tên Fanpage" rules={[{ required: true }]}>
                       <Input placeholder="Tên chính thức hoặc tên nháp" />
                     </Form.Item>
+                    <Form.Item name="group" label="Nhóm Fanpage">
+                      <Input placeholder="vd: Bóng đá, Viễn thông..." />
+                    </Form.Item>
                     <Form.Item name="name_verified" label="Tên thật đã xác nhận?" valuePropName="checked">
                       <Switch checkedChildren="Đã xác nhận" unCheckedChildren="Chưa xác nhận" />
                     </Form.Item>
@@ -598,13 +831,13 @@ export const FanpagesPage: React.FC<FanpagesPageProps> = ({ refreshSignal, onDat
                         ]}
                       />
                     </Form.Item>
-                    <Form.Item name="facebook_url" label="URL Facebook (tùy chọn)">
+                    <Form.Item name="facebook_url" label="URL Facebook (kiểm tra trùng)">
                       <Input placeholder="https://facebook.com/..." />
                     </Form.Item>
                     <Form.Item name="hotline" label="Hotline xác nhận">
                       <Input placeholder="vd: 0342/582.999" />
                     </Form.Item>
-                    <Form.Item name="topic_codes" label="Danh mục chủ đề" rules={[{ required: true }]} className="md:col-span-2">
+                    <Form.Item name="topic_codes" label="Danh mục chủ đề" rules={[{ required: true }]}>
                       <Select mode="multiple" options={topics.map((t) => ({ value: t.code, label: `${t.label} (${t.code})` }))} />
                     </Form.Item>
                     <Form.Item name="audience_summary" label="Đối tượng khách hàng">

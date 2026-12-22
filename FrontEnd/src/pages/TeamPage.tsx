@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
   Avatar,
@@ -10,9 +10,10 @@ import {
   Drawer,
   Empty,
   Row,
-  Spin,
+  Skeleton,
   Table,
   Tag,
+  Timeline,
   Typography
 } from 'antd';
 import { FileTextOutlined, HistoryOutlined } from '@ant-design/icons';
@@ -26,37 +27,45 @@ interface TeamPageProps {
 
 export const TeamPage: React.FC<TeamPageProps> = ({ refreshSignal }) => {
   const [staff, setStaff] = useState<StaffMember[]>([]);
+  const [timeline, setTimeline] = useState<ActivityEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<StaffMember | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    setLoading(true);
+  const load = useCallback(() => {
     api
       .getTeam()
       .then((res) => {
-        if (active) {
-          setStaff(res.staff);
-          setError(null);
-        }
+        setStaff(res.staff);
+        setTimeline(res.timeline ?? []);
+        setError(null);
       })
       .catch((err) => {
-        if (active) setError(err instanceof Error ? err.message : 'Lỗi tải danh sách nhân viên AI');
+        setError(err instanceof Error ? err.message : 'Lỗi tải danh sách nhân viên AI');
       })
       .finally(() => {
-        if (active) setLoading(false);
+        setLoading(false);
       });
-    return () => {
-      active = false;
-    };
-  }, [refreshSignal]);
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load, refreshSignal]);
+
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get('sse') === '0') return;
+    const es = new EventSource('/api/execution/stream');
+    const onRefresh = () => load();
+    es.addEventListener('activity_updated', onRefresh);
+    es.addEventListener('job_updated', onRefresh);
+    return () => es.close();
+  }, [load]);
 
   if (loading && staff.length === 0) {
     return (
-      <div className="flex justify-center py-16">
-        <Spin size="large" />
-      </div>
+      <Card>
+        <Skeleton active paragraph={{ rows: 10 }} />
+      </Card>
     );
   }
 
@@ -69,8 +78,8 @@ export const TeamPage: React.FC<TeamPageProps> = ({ refreshSignal }) => {
       <Alert
         type="warning"
         showIcon
-        message="Trạng thái nhân viên đọc từ hồ sơ Skills (.agents/skills/) và nhật ký activity.jsonl"
-        description="Hệ thống phân biệt rõ trạng thái lịch sử (Chưa có nhiệm vụ / Chờ thực hiện / Đang thực hiện theo nhật ký / Hoàn thành / Thất bại / Bỏ qua / Không xác định). Không hiển thị trạng thái online thời gian thực giả."
+        message="Trạng thái nhân viên đọc từ hồ sơ Skills (.agents/skills/) và nhật ký activity.jsonl (cập nhật qua SSE)"
+        description="Hệ thống chỉ ghi nhận Subagent độc lập khi có bằng chứng agent_conversation_id thực tế; nếu chạy một AI theo nhiều Skills sẽ ghi rõ Chế độ tuần tự theo Skills. Không hiển thị trạng thái online giả."
       />
 
       <Row gutter={[16, 16]}>
@@ -116,6 +125,9 @@ export const TeamPage: React.FC<TeamPageProps> = ({ refreshSignal }) => {
                   <Badge count={member.skipped_count} showZero color="#7c3aed" overflowCount={999}>
                     <Tag color="purple">Bỏ qua</Tag>
                   </Badge>
+                  <Tag color={member.has_independent_subagent_proof ? 'blue' : 'default'}>
+                    {member.execution_mode_label || 'Chưa có lượt chạy'}
+                  </Tag>
                 </div>
 
                 <div className="bg-slate-50 rounded-lg p-2.5 text-xs space-y-1">
@@ -124,11 +136,14 @@ export const TeamPage: React.FC<TeamPageProps> = ({ refreshSignal }) => {
                     <>
                       <div className="text-slate-600">{member.latest_task.summary}</div>
                       <div className="font-mono text-[11px] text-slate-400">
-                        {member.latest_task.timestamp} · {member.latest_task.run_id}
-                        {member.latest_task.agent_conversation_id
-                          ? ` · Subagent ${member.latest_task.agent_conversation_id.slice(0, 8)}`
-                          : ''}
+                        Bắt đầu: {member.started_at || 'N/A'}
                       </div>
+                      <div className="font-mono text-[11px] text-slate-400">
+                        Kết thúc: {member.ended_at || 'Chưa kết thúc'} · {member.latest_task.run_id}
+                      </div>
+                      {member.latest_error && (
+                        <div className="text-[11px] text-red-600">Lỗi: {member.latest_error}</div>
+                      )}
                     </>
                   ) : (
                     <div className="text-slate-400">Chưa có nhiệm vụ được ghi nhận</div>
@@ -136,7 +151,7 @@ export const TeamPage: React.FC<TeamPageProps> = ({ refreshSignal }) => {
                 </div>
 
                 <div>
-                  <div className="text-xs font-medium text-slate-700 mb-1">File kết quả đã tạo:</div>
+                  <div className="text-xs font-medium text-slate-700 mb-1">Sản phẩm đã tạo:</div>
                   {member.created_files.length === 0 ? (
                     <span className="text-xs text-slate-400">Chưa có dữ liệu</span>
                   ) : (
@@ -156,6 +171,31 @@ export const TeamPage: React.FC<TeamPageProps> = ({ refreshSignal }) => {
         ))}
       </Row>
 
+      <Card title={`Activity Timeline toàn phòng (${timeline.length} sự kiện gần nhất)`}>
+        {timeline.length === 0 ? (
+          <Empty description="Chưa có nhật ký hoạt động" />
+        ) : (
+          <Timeline
+            items={timeline.slice(0, 20).map((ev) => ({
+              color: ev.status === 'completed' ? 'green' : ev.status === 'failed' ? 'red' : ev.status === 'running' ? 'blue' : 'gray',
+              children: (
+                <div className="text-xs">
+                  <span className="font-semibold text-slate-800">{ev.staff}</span>{' '}
+                  <Tag>{ev.status}</Tag>
+                  <Tag color={ev.agent_conversation_id ? 'blue' : 'default'}>
+                    {ev.agent_conversation_id ? `Subagent ${ev.agent_conversation_id.slice(0, 8)}` : ev.execution_mode}
+                  </Tag>
+                  <div className="text-slate-600 mt-0.5">{ev.summary}</div>
+                  <div className="font-mono text-[11px] text-slate-400">
+                    {ev.timestamp} · {ev.run_id} / {ev.task_id}
+                  </div>
+                </div>
+              )
+            }))}
+          />
+        )}
+      </Card>
+
       <Drawer
         width={760}
         open={Boolean(selected)}
@@ -169,6 +209,7 @@ export const TeamPage: React.FC<TeamPageProps> = ({ refreshSignal }) => {
               <Descriptions.Item label="File SKILL.md">
                 <code>{selected.skill_path}</code>
               </Descriptions.Item>
+              <Descriptions.Item label="Chế độ thực thi gần nhất">{selected.execution_mode_label}</Descriptions.Item>
               <Descriptions.Item label="Trạng thái theo nhật ký">
                 <StaffStatusTag code={selected.status_info.code} label={selected.status_info.label} />
               </Descriptions.Item>
@@ -200,7 +241,7 @@ export const TeamPage: React.FC<TeamPageProps> = ({ refreshSignal }) => {
 
             <div>
               <Typography.Title level={5} className="flex items-center gap-2">
-                <HistoryOutlined /> Lịch sử hoạt động ({selected.history.length} sự kiện)
+                <HistoryOutlined /> Lịch sử nhiệm vụ ({selected.history.length} sự kiện)
               </Typography.Title>
               {selected.history.length === 0 ? (
                 <Empty description="Chưa có lịch sử hoạt động" />

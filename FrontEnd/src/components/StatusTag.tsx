@@ -1,6 +1,6 @@
 import React from 'react';
 import { Tag } from 'antd';
-import type { V2PostStatus } from '../types';
+import type { JobStatus, V2PostStatus } from '../types';
 
 const POST_STATUS_MAP: Record<V2PostStatus, { color: string; label: string }> = {
   draft: { color: 'default', label: 'Bản nháp (draft)' },
@@ -29,3 +29,21 @@ const STAFF_STATUS_COLOR: Record<string, string> = {
 export const StaffStatusTag: React.FC<{ code: string; label: string }> = ({ code, label }) => (
   <Tag color={STAFF_STATUS_COLOR[code] ?? 'default'}>{label}</Tag>
 );
+
+const JOB_STATUS_MAP: Record<JobStatus, { color: string; label: string }> = {
+  pending: { color: 'default', label: 'Chờ xác nhận' },
+  queued: { color: 'cyan', label: 'Đang xếp hàng' },
+  running: { color: 'processing', label: 'Đang chạy' },
+  waiting_for_user: { color: 'gold', label: 'Chờ chạy thủ công' },
+  completed: { color: 'success', label: 'Hoàn thành (Đã kiểm)' },
+  partially_completed: { color: 'warning', label: 'Hoàn thành một phần' },
+  failed: { color: 'error', label: 'Thất bại' },
+  cancelled: { color: 'default', label: 'Đã hủy' },
+  interrupted: { color: 'volcano', label: 'Bị gián đoạn (Restart)' },
+  rate_limited: { color: 'magenta', label: 'Chạm giới hạn AI' }
+};
+
+export const JobStatusTag: React.FC<{ status: JobStatus }> = ({ status }) => {
+  const cfg = JOB_STATUS_MAP[status] ?? { color: 'default', label: status };
+  return <Tag color={cfg.color}>{cfg.label}</Tag>;
+};

@@ -24,12 +24,14 @@ import {
   SyncOutlined,
   EyeOutlined,
   FileTextOutlined,
-  FolderOpenOutlined
+  FolderOpenOutlined,
+  AppstoreAddOutlined
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
 import type { ActivityEvent, FanpageConfig, MarketingTask, TopicItem } from '../types';
+import { JobStatusTag } from '../components/StatusTag';
 
 interface TasksPageProps {
   refreshSignal: number;
@@ -43,13 +45,23 @@ export const TasksPage: React.FC<TasksPageProps> = ({ refreshSignal, onDataChang
   const [activities, setActivities] = useState<ActivityEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [createOpen, setCreateOpen] = useState(false);
+  const [batchOpen, setBatchOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [promptTask, setPromptTask] = useState<MarketingTask | null>(null);
   const [progressTask, setProgressTask] = useState<MarketingTask | null>(null);
   const [reportTask, setReportTask] = useState<MarketingTask | null>(null);
   const [form] = Form.useForm();
+  const [batchForm] = Form.useForm();
   const navigate = useNavigate();
+
+  const batchPages = Form.useWatch('page_ids', batchForm) as string[] | undefined;
+  const batchPerDay = (Form.useWatch('posts_per_day', batchForm) as number | undefined) ?? 3;
+  const batchDays = (Form.useWatch('days', batchForm) as number | undefined) ?? 7;
+  const batchCap = (Form.useWatch('max_posts_per_batch', batchForm) as number | undefined) ?? 3;
+
+  const totalPlanned = (batchPages?.length ?? 0) * batchPerDay * batchDays;
+  const estimatedBatches = (batchPages?.length ?? 0) * Math.ceil((batchPerDay * batchDays) / Math.max(batchCap, 1));
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -63,8 +75,7 @@ export const TasksPage: React.FC<TasksPageProps> = ({ refreshSignal, onDataChang
       setTasks(tRes.tasks);
       setFanpages(fpRes.fanpages.filter((f) => f.status !== 'inactive'));
       setTopics(topRes.topics);
-      const allEv = teamRes.staff.flatMap((s) => s.history);
-      setActivities(allEv);
+      setActivities(teamRes.staff.flatMap((s) => s.history));
     } catch (err) {
       message.error(err instanceof Error ? err.message : 'Lỗi tải danh sách nhiệm vụ');
     } finally {
@@ -108,14 +119,46 @@ export const TasksPage: React.FC<TasksPageProps> = ({ refreshSignal, onDataChang
     }
   };
 
+  const handleCreateBatch = async () => {
+    try {
+      const vals = await batchForm.validateFields();
+      setCreating(true);
+      const res = await api.createBatchCampaign({
+        title: vals.title,
+        page_ids: vals.page_ids,
+        posts_per_day: Number(vals.posts_per_day),
+        days: Number(vals.days),
+        date_from: (vals.date_from as dayjs.Dayjs).format('YYYY-MM-DD'),
+        content_mix: {
+          news: Number(vals.mix_news ?? 30),
+          evergreen: Number(vals.mix_evergreen ?? 40),
+          promo: Number(vals.mix_promo ?? 30)
+        },
+        visual_requirement: vals.visual_requirement,
+        video_requirement: vals.video_requirement,
+        max_posts_per_batch: Number(vals.max_posts_per_batch ?? 3)
+      });
+      message.success(
+        `Đã lập kế hoạch ${res.total_planned_posts} bài và tách thành ${res.batches_created} batch an toàn (chờ xác nhận chạy từng batch).`
+      );
+      setBatchOpen(false);
+      await loadData();
+      onDataChanged();
+    } catch (err) {
+      if (err instanceof Error) message.error(err.message);
+    } finally {
+      setCreating(false);
+    }
+  };
+
   const handleCopyPrompt = async (task: MarketingTask) => {
     try {
       await navigator.clipboard.writeText(task.prompt_text);
       await api.markTaskPromptCopied(task.task_id);
-      message.success(`Đã sao chép Prompt cho nhiệm vụ ${task.task_id}. Hãy dán vào Antigravity để thực thi!`);
+      message.success(`Đã sao chép Prompt cho nhiệm vụ ${task.task_id}.`);
       await loadData();
     } catch {
-      message.warning('Không truy cập được clipboard tự động; vui lòng sao chép thủ công trong khung Prompt.');
+      message.warning('Không truy cập được clipboard tự động; vui lòng sao chép thủ công.');
       setPromptTask(task);
     }
   };
@@ -127,7 +170,7 @@ export const TasksPage: React.FC<TasksPageProps> = ({ refreshSignal, onDataChang
       if (report.tasks_completed.length > 0) {
         message.success(`Đã đồng bộ và hoàn tất ${report.tasks_completed.length} nhiệm vụ có kết quả xác thực!`);
       } else {
-        message.info(`Đã đồng bộ ${report.imported_runs.length} run từ output/. Chưa có run mới khớp Task ID đang mở.`);
+        message.info(`Đã đồng bộ ${report.imported_runs.length} run từ output/.`);
       }
       await loadData();
       onDataChanged();
@@ -148,8 +191,8 @@ export const TasksPage: React.FC<TasksPageProps> = ({ refreshSignal, onDataChang
       <Alert
         type="info"
         showIcon
-        message="Quy trình giao việc không dùng API trả phí: Website tạo Brief & Prompt → Antigravity thực thi → Đồng bộ kết quả từ output/"
-        description="Hệ thống tuyệt đối không giả lập gọi AI. Một nhiệm vụ chỉ chuyển sang Hoàn thành khi tìm thấy thư mục output/<run-id>/ tương ứng và vượt qua validator V1."
+        message="Quản lý nhiệm vụ & Sản xuất hàng loạt theo Batch an toàn"
+        description="Các chiến dịch lớn (ví dụ 10 Fanpage × 3 bài/ngày × 7 ngày = 210 bài) tự động chia thành các batch nhỏ (mặc định 1 Fanpage, tối đa 3 bài/batch) và không bao giờ chạy 210 bài trong một lượt. Tin tức chưa xảy ra chỉ lập kế hoạch dự kiến."
       />
 
       <Card>
@@ -157,9 +200,26 @@ export const TasksPage: React.FC<TasksPageProps> = ({ refreshSignal, onDataChang
           <Typography.Title level={5} style={{ margin: 0 }}>
             Danh sách Nhiệm vụ Marketing ({tasks.length})
           </Typography.Title>
-          <Space>
+          <Space wrap>
             <Button icon={<SyncOutlined spin={syncing} />} loading={syncing} onClick={handleSync}>
               Đồng bộ kết quả
+            </Button>
+            <Button
+              icon={<AppstoreAddOutlined />}
+              onClick={() => {
+                batchForm.setFieldsValue({
+                  posts_per_day: 3,
+                  days: 7,
+                  date_from: dayjs().add(1, 'day'),
+                  mix_news: 30,
+                  mix_evergreen: 40,
+                  mix_promo: 30,
+                  max_posts_per_batch: 3
+                });
+                setBatchOpen(true);
+              }}
+            >
+              Lập chiến dịch Batch
             </Button>
             <Button
               type="primary"
@@ -182,8 +242,9 @@ export const TasksPage: React.FC<TasksPageProps> = ({ refreshSignal, onDataChang
           rowKey="task_id"
           loading={loading}
           dataSource={tasks}
-          locale={{ emptyText: 'Chưa có nhiệm vụ nào được tạo trong V2. Bấm "Tạo nhiệm vụ" để xuất Prompt cho Antigravity.' }}
-          scroll={{ x: 1000 }}
+          pagination={{ pageSize: 10 }}
+          locale={{ emptyText: 'Chưa có nhiệm vụ nào được tạo. Bấm "Tạo nhiệm vụ" hoặc "Lập chiến dịch Batch".' }}
+          scroll={{ x: 1080 }}
           columns={[
             {
               title: 'Task ID / Run mục tiêu',
@@ -237,16 +298,21 @@ export const TasksPage: React.FC<TasksPageProps> = ({ refreshSignal, onDataChang
             },
             {
               title: 'Trạng thái',
-              dataIndex: 'status',
-              width: 145,
-              render: (s: string) =>
-                s === 'completed' ? (
-                  <Tag color="success">Hoàn thành (Đã kiểm)</Tag>
-                ) : s === 'prompt_copied' ? (
-                  <Tag color="processing">Đã sao chép Prompt</Tag>
-                ) : (
-                  <Tag color="default">Đã tạo Brief</Tag>
-                )
+              width: 170,
+              render: (_, t) => (
+                <div className="space-y-1">
+                  <div>
+                    {t.status === 'completed' ? (
+                      <Tag color="success">Hoàn thành (Đã kiểm)</Tag>
+                    ) : t.status === 'prompt_copied' ? (
+                      <Tag color="processing">Đã sao chép Prompt</Tag>
+                    ) : (
+                      <Tag color="default">Đã tạo Brief</Tag>
+                    )}
+                  </div>
+                  {t.job && <JobStatusTag status={t.job.status} />}
+                </div>
+              )
             },
             {
               title: 'Thao tác',
@@ -342,6 +408,64 @@ export const TasksPage: React.FC<TasksPageProps> = ({ refreshSignal, onDataChang
 
       <Modal
         width={760}
+        open={batchOpen}
+        title="Lập chiến dịch sản xuất hàng loạt (Tự động chia Batch nhỏ)"
+        onCancel={() => setBatchOpen(false)}
+        onOk={handleCreateBatch}
+        confirmLoading={creating}
+        okText="Chia Batch & Tạo Hàng đợi"
+      >
+        <Form form={batchForm} layout="vertical" size="small">
+          <Alert
+            type="warning"
+            showIcon
+            className="mb-3"
+            message={`Dự kiến tổng: ${batchPages?.length ?? 0} Fanpage × ${batchPerDay} bài/ngày × ${batchDays} ngày = ${totalPlanned} bài → Chia thành ${estimatedBatches} batch (tối đa ${batchCap} bài/batch).`}
+          />
+          <Form.Item name="title" label="Tên chiến dịch" rules={[{ required: true }]}>
+            <Input placeholder="vd: Chiến dịch tháng 12 cho hệ thống Fanpage" />
+          </Form.Item>
+          <Form.Item name="page_ids" label="Chọn các Fanpage" rules={[{ required: true }]}>
+            <Select mode="multiple" options={fanpages.map((fp) => ({ value: fp.id, label: `${fp.name} (${fp.id})` }))} />
+          </Form.Item>
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-x-3">
+            <Form.Item name="posts_per_day" label="Số bài / ngày" rules={[{ required: true }]}>
+              <InputNumber min={1} max={10} style={{ width: '100%' }} />
+            </Form.Item>
+            <Form.Item name="days" label="Số ngày" rules={[{ required: true }]}>
+              <InputNumber min={1} max={30} style={{ width: '100%' }} />
+            </Form.Item>
+            <Form.Item name="date_from" label="Ngày bắt đầu" rules={[{ required: true }]}>
+              <DatePicker style={{ width: '100%' }} />
+            </Form.Item>
+            <Form.Item name="max_posts_per_batch" label="Tối đa bài / batch" rules={[{ required: true }]}>
+              <InputNumber min={1} max={10} style={{ width: '100%' }} />
+            </Form.Item>
+          </div>
+          <div className="grid grid-cols-3 gap-x-3">
+            <Form.Item name="mix_news" label="Tin tức (%)">
+              <InputNumber min={0} max={100} style={{ width: '100%' }} />
+            </Form.Item>
+            <Form.Item name="mix_evergreen" label="Tương tác (%)">
+              <InputNumber min={0} max={100} style={{ width: '100%' }} />
+            </Form.Item>
+            <Form.Item name="mix_promo" label="Quảng cáo (%)">
+              <InputNumber min={0} max={100} style={{ width: '100%' }} />
+            </Form.Item>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4">
+            <Form.Item name="visual_requirement" label="Yêu cầu thiết kế">
+              <Input placeholder="Poster 1080×1080 đúng nhận diện" />
+            </Form.Item>
+            <Form.Item name="video_requirement" label="Yêu cầu video">
+              <Input placeholder="Để trống nếu không yêu cầu video" />
+            </Form.Item>
+          </div>
+        </Form>
+      </Modal>
+
+      <Modal
+        width={760}
         open={Boolean(promptTask)}
         title={`Prompt Antigravity — ${promptTask?.task_id}`}
         onCancel={() => setPromptTask(null)}
@@ -358,10 +482,7 @@ export const TasksPage: React.FC<TasksPageProps> = ({ refreshSignal, onDataChang
       >
         {promptTask && (
           <div className="space-y-3">
-            <Alert
-              type="success"
-              message="Bước tiếp theo: Dán Prompt bên dưới vào Antigravity, sau đó bấm 'Đồng bộ kết quả' khi hoàn tất."
-            />
+            <Alert type="success" message="Bước tiếp theo: Dán Prompt vào Antigravity hoặc xác nhận chạy qua Hàng đợi AI." />
             <Input.TextArea rows={14} readOnly value={promptTask.prompt_text} className="font-mono text-xs" />
           </div>
         )}

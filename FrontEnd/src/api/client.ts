@@ -1,11 +1,19 @@
 import type {
+  ActivityEvent,
   AnalyticsData,
   CalendarData,
+  ChatDispatchMessage,
+  ContentExampleItem,
+  ContentFeedbackItem,
   DashboardData,
+  DuplicateIssue,
+  ExecutionJob,
   FanpageConfig,
   MarketingTask,
   MediaItem,
   PostRecord,
+  ProviderHealth,
+  ReviewChecklist,
   SettingsData,
   StaffMember,
   SyncReport,
@@ -33,15 +41,63 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
 
 export const api = {
   getDashboard: () => request<DashboardData>('/api/dashboard'),
-  getTeam: () => request<{ staff: StaffMember[] }>('/api/team'),
+  getTeam: () => request<{ staff: StaffMember[]; timeline: ActivityEvent[] }>('/api/team'),
   getTopics: () => request<{ topics: TopicItem[] }>('/api/topics'),
-  getFanpages: (params?: { q?: string; topic?: string; status?: string }) => {
+  getProviders: () => request<{ providers: ProviderHealth[] }>('/api/providers'),
+  getJobs: () => request<{ jobs: ExecutionJob[]; active_job_id: string | null }>('/api/jobs'),
+  confirmJob: (id: string) => request<{ job: ExecutionJob }>(`/api/jobs/${encodeURIComponent(id)}/confirm`, { method: 'POST' }),
+  cancelJob: (id: string) => request<{ job: ExecutionJob }>(`/api/jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
+  retryJob: (id: string) => request<{ job: ExecutionJob }>(`/api/jobs/${encodeURIComponent(id)}/retry`, { method: 'POST' }),
+  getChatHistory: () => request<{ messages: ChatDispatchMessage[] }>('/api/chat-dispatch/history'),
+  submitChatDispatch: (payload: {
+    request_text: string;
+    page_ids: string[];
+    topics: string[];
+    post_count: number;
+    date_from?: string;
+    date_to?: string;
+    formats?: string[];
+    visual_requirement?: string;
+    video_requirement?: string;
+    writing_style?: string;
+    attachments?: Array<{ id: string; title: string }>;
+    provider_id?: string;
+    confirm_immediately?: boolean;
+  }) =>
+    request<{ message_record: ChatDispatchMessage; task: MarketingTask; job: ExecutionJob }>('/api/chat-dispatch', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  createBatchCampaign: (payload: {
+    title: string;
+    page_ids: string[];
+    posts_per_day: number;
+    days: number;
+    date_from: string;
+    content_mix: { news: number; evergreen: number; promo: number };
+    visual_requirement?: string;
+    video_requirement?: string;
+    provider_id?: string;
+    max_posts_per_batch?: number;
+  }) =>
+    request<{
+      total_planned_posts: number;
+      batch_size_cap: number;
+      batches_created: number;
+      tasks: MarketingTask[];
+      jobs: ExecutionJob[];
+    }>('/api/campaigns/batch-plan', { method: 'POST', body: JSON.stringify(payload) }),
+  getFanpages: (params?: { q?: string; topic?: string; status?: string; group?: string; incomplete?: boolean }) => {
     const sp = new URLSearchParams();
     if (params?.q) sp.set('q', params.q);
     if (params?.topic) sp.set('topic', params.topic);
     if (params?.status) sp.set('status', params.status);
+    if (params?.group) sp.set('group', params.group);
+    if (params?.incomplete) sp.set('incomplete', 'true');
     const qs = sp.toString();
-    return request<{ fanpages: FanpageConfig[]; template: FanpageConfig | null }>(`/api/fanpages${qs ? `?${qs}` : ''}`);
+    return request<{ fanpages: FanpageConfig[]; groups: string[]; template: FanpageConfig | null }>(
+      `/api/fanpages${qs ? `?${qs}` : ''}`
+    );
   },
   createFanpage: (payload: Partial<FanpageConfig>) =>
     request<{ fanpage: FanpageConfig }>('/api/fanpages', { method: 'POST', body: JSON.stringify(payload) }),
@@ -60,6 +116,20 @@ export const api = {
       method: 'PATCH',
       body: JSON.stringify({ status })
     }),
+  importFanpages: (payload: { format: 'csv' | 'json'; content: string }) =>
+    request<{
+      imported_count: number;
+      rejected_count: number;
+      imported: FanpageConfig[];
+      rejected: Array<{ row: number; id?: string; errors: string[] }>;
+    }>('/api/fanpages/import', { method: 'POST', body: JSON.stringify(payload) }),
+  batchUpdateFanpages: (page_ids: string[], patch: Record<string, unknown>) =>
+    request<{ updated_count: number }>('/api/fanpages/batch-update', {
+      method: 'PATCH',
+      body: JSON.stringify({ page_ids, patch })
+    }),
+  getFanpageExportUrl: (format: 'json' | 'csv') => `/api/fanpages/export?format=${format}`,
+  getFanpageTemplateUrl: (format: 'json' | 'csv') => `/api/fanpages/import-template?format=${format}`,
   getTasks: () => request<{ tasks: MarketingTask[] }>('/api/tasks'),
   createTask: (payload: {
     title: string;
@@ -74,7 +144,8 @@ export const api = {
     video_requirement?: string;
     writing_style?: string;
     extra_notes?: string;
-  }) => request<{ task: MarketingTask }>('/api/tasks', { method: 'POST', body: JSON.stringify(payload) }),
+    provider_id?: string;
+  }) => request<{ task: MarketingTask; job: ExecutionJob }>('/api/tasks', { method: 'POST', body: JSON.stringify(payload) }),
   markTaskPromptCopied: (id: string) =>
     request<{ task: MarketingTask }>(`/api/tasks/${encodeURIComponent(id)}/prompt-copied`, { method: 'POST' }),
   syncV1: () => request<{ report: SyncReport }>('/api/sync/v1', { method: 'POST' }),
@@ -88,11 +159,45 @@ export const api = {
     const qs = sp.toString();
     return request<{ posts: PostRecord[] }>(`/api/posts${qs ? `?${qs}` : ''}`);
   },
-  updatePost: (uid: string, payload: { edited_caption?: string; override_asset_id?: string | null }) =>
+  checkDuplicates: (allowCrossPost = false) =>
+    request<{ issues_count: number; issues: DuplicateIssue[] }>('/api/posts/check-duplicates', {
+      method: 'POST',
+      body: JSON.stringify({ allow_cross_post: allowCrossPost })
+    }),
+  updatePost: (uid: string, payload: { edited_caption?: string; override_asset_id?: string | null; edit_reason?: string }) =>
     request<{ post: PostRecord; validation: { ok: boolean; errors: string[] } }>(
       `/api/posts/${encodeURIComponent(uid)}`,
       { method: 'PATCH', body: JSON.stringify(payload) }
     ),
+  updateReviewChecklist: (uid: string, payload: Partial<ReviewChecklist>) =>
+    request<{ post: PostRecord }>(`/api/posts/${encodeURIComponent(uid)}/review-checklist`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  submitPostFeedback: (
+    uid: string,
+    payload: {
+      rating: 'good' | 'needs_improvement' | 'not_suitable' | 'favorite_sample';
+      feedback_note?: string;
+      edit_reason?: string;
+      save_as_example?: boolean;
+    }
+  ) =>
+    request<{ feedback: ContentFeedbackItem; examples_count: number }>(`/api/posts/${encodeURIComponent(uid)}/feedback`, {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    }),
+  getContentMemory: (params?: { page_id?: string; rating?: string }) => {
+    const sp = new URLSearchParams();
+    if (params?.page_id) sp.set('page_id', params.page_id);
+    if (params?.rating) sp.set('rating', params.rating);
+    const qs = sp.toString();
+    return request<{ feedback: ContentFeedbackItem[]; examples: ContentExampleItem[] }>(
+      `/api/content-memory${qs ? `?${qs}` : ''}`
+    );
+  },
+  deleteContentExample: (id: string) =>
+    request<{ ok: boolean }>(`/api/content-memory/examples/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   reschedulePost: (uid: string, scheduled_at: string | null) =>
     request<{ post: PostRecord }>(`/api/posts/${encodeURIComponent(uid)}/schedule`, {
       method: 'PATCH',

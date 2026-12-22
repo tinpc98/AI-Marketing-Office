@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, Button, Card, Descriptions, Spin, Table, Tag, Typography, message } from 'antd';
+import { Alert, Button, Card, Descriptions, Skeleton, Table, Tag, Typography, message } from 'antd';
 import { SyncOutlined } from '@ant-design/icons';
 import { api } from '../api/client';
 import type { SettingsData, SyncReport } from '../types';
@@ -42,9 +42,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ refreshSignal, onDat
 
   if (loading && !data) {
     return (
-      <div className="flex justify-center py-16">
-        <Spin size="large" />
-      </div>
+      <Card>
+        <Skeleton active paragraph={{ rows: 8 }} />
+      </Card>
     );
   }
 
@@ -60,7 +60,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ refreshSignal, onDat
       />
 
       <Card
-        title="Cấu hình hệ thống V2"
+        title="Cấu hình hệ thống V2.1"
         extra={
           <Button type="primary" icon={<SyncOutlined spin={syncing} />} loading={syncing} onClick={triggerSync}>
             Chạy đồng bộ dữ liệu V1 ngay
@@ -71,7 +71,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ refreshSignal, onDat
           <Descriptions.Item label="Thư mục Workspace">
             <code>{data.workspace_root}</code>
           </Descriptions.Item>
-          <Descriptions.Item label="Thư mục lưu trữ V2">
+          <Descriptions.Item label="Thư mục lưu trữ V2.1">
             <code>{data.data_dir}</code>
           </Descriptions.Item>
           <Descriptions.Item label="Lớp Repository">{data.repository_driver}</Descriptions.Item>
@@ -79,12 +79,32 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ refreshSignal, onDat
             <code>{data.host}</code> (chỉ chạy localhost)
           </Descriptions.Item>
           <Descriptions.Item label="Múi giờ chuẩn">{data.timezone}</Descriptions.Item>
-          <Descriptions.Item label="Chế độ thực thi AI">{data.ai_api_mode}</Descriptions.Item>
+          <Descriptions.Item label="Cơ chế thực thi AI">{data.ai_api_mode}</Descriptions.Item>
           <Descriptions.Item label="Trạng thái Facebook">
             <Tag color="default">Chưa kết nối (Giai đoạn V3)</Tag>
           </Descriptions.Item>
         </Descriptions>
       </Card>
+
+      {data.providers && (
+        <Card title="Trạng thái AI Providers (Cơ chế chính thức, không dùng API trả phí)">
+          <Table
+            rowKey="provider_id"
+            pagination={false}
+            size="small"
+            dataSource={data.providers}
+            columns={[
+              { title: 'Provider', dataIndex: 'name' },
+              { title: 'Chế độ', dataIndex: 'mode', render: (m) => <Tag>{m}</Tag> },
+              {
+                title: 'Trạng thái',
+                render: (_, p) => <Tag color={p.ready ? 'success' : 'warning'}>{p.ready ? 'Sẵn sàng' : 'Chưa sẵn sàng'}</Tag>
+              },
+              { title: 'Chi tiết', render: (_, p) => p.auth_status || p.status_label || '' }
+            ]}
+          />
+        </Card>
+      )}
 
       <Card title="Lịch sử đồng bộ dữ liệu V1 gần nhất">
         <Table<SyncReport>

@@ -43,6 +43,12 @@ export interface StaffMember {
     label: string;
   };
   latest_task: ActivityEvent | null;
+  started_at?: string | null;
+  ended_at?: string | null;
+  latest_error?: string | null;
+  execution_mode_label?: string;
+  has_independent_subagent_proof?: boolean;
+  latest_job_id?: string | null;
   completed_count: number;
   failed_count: number;
   skipped_count: number;
@@ -66,10 +72,18 @@ export interface OfferItem {
   verified?: boolean;
 }
 
+export interface FanpageCompleteness {
+  score_percent: number;
+  verified_count: number;
+  total_checks: number;
+  missing_fields: string[];
+}
+
 export interface FanpageConfig {
   schema_version?: string;
   id: string;
   name: string;
+  group?: string;
   name_verified: boolean;
   status: 'active' | 'sample' | 'inactive' | 'template';
   facebook_url: string | null;
@@ -168,6 +182,8 @@ export interface FanpageConfig {
   };
   notes?: string;
   post_count?: number;
+  examples_count?: number;
+  completeness?: FanpageCompleteness;
 }
 
 export interface SourceRecord {
@@ -210,6 +226,22 @@ export type V2PostStatus =
   | 'rejected'
   | 'blocked';
 
+export interface DuplicateIssue {
+  uid: string;
+  other_uid: string;
+  type: 'exact_same_page' | 'exact_cross_page' | 'near_duplicate' | 'same_topic_same_day';
+  similarity: number;
+  message: string;
+}
+
+export interface ReviewChecklist {
+  category: 'football_news' | 'promo' | 'evergreen';
+  conflict_detected: boolean;
+  verified_content_matches_source: boolean;
+  notes: string;
+  items: Record<string, boolean>;
+}
+
 export interface PostRecord {
   uid: string;
   post_id: string;
@@ -245,8 +277,114 @@ export interface PostRecord {
   requires_rereview: boolean;
   revision_note: string | null;
   rejection_reason: string | null;
+  version?: number;
+  review_checklist?: ReviewChecklist;
+  duplicate_issues?: DuplicateIssue[];
   synced_at: string;
   history: Array<{ at: string; action: string; status: string; note: string }>;
+}
+
+export type JobStatus =
+  | 'pending'
+  | 'queued'
+  | 'running'
+  | 'waiting_for_user'
+  | 'completed'
+  | 'partially_completed'
+  | 'failed'
+  | 'cancelled'
+  | 'interrupted'
+  | 'rate_limited';
+
+export interface ExecutionLog {
+  id: string;
+  timestamp: string;
+  job_id: string;
+  level: 'info' | 'warn' | 'error';
+  message: string;
+}
+
+export interface ExecutionJob {
+  job_id: string;
+  task_id: string;
+  run_id: string;
+  title: string;
+  page_ids: string[];
+  goal: string;
+  topics: string[];
+  post_count: number;
+  date_from: string;
+  date_to: string;
+  formats: string[];
+  provider_id: string;
+  status: JobStatus;
+  created_at: string;
+  confirmed_at: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  error: string | null;
+  error_code: string | null;
+  brief_markdown?: string;
+  prompt_text?: string;
+  logs?: ExecutionLog[];
+}
+
+export interface ProviderHealth {
+  provider_id: string;
+  name: string;
+  mode: string;
+  installed: boolean;
+  authenticated: boolean;
+  ready: boolean;
+  requires_paid_api: boolean;
+  version?: string | null;
+  auth_status?: string;
+  status_label?: string;
+  guidance?: string;
+  notes?: string;
+  supported_features?: string[];
+}
+
+export interface ChatDispatchMessage {
+  id: string;
+  timestamp: string;
+  sender: 'user';
+  request_text: string;
+  task_id: string;
+  job_id: string;
+  run_id: string;
+  provider_id: string;
+  page_ids: string[];
+  post_count: number;
+  status: JobStatus;
+  prompt_text: string;
+}
+
+export interface ContentFeedbackItem {
+  id: string;
+  post_uid: string;
+  post_id: string;
+  page_id: string;
+  topic: string;
+  rating: 'good' | 'needs_improvement' | 'not_suitable' | 'favorite_sample';
+  original_caption: string;
+  edited_caption: string | null;
+  effective_caption: string;
+  edit_reason: string;
+  feedback_note: string;
+  version: number;
+  created_at: string;
+}
+
+export interface ContentExampleItem {
+  id: string;
+  post_uid: string;
+  page_id: string;
+  topic: string;
+  rating: string;
+  caption: string;
+  note: string;
+  created_at: string;
 }
 
 export interface MarketingTask {
@@ -265,6 +403,10 @@ export interface MarketingTask {
   video_requirement: string;
   writing_style: string;
   extra_notes: string;
+  provider_id?: string;
+  latest_job_id?: string;
+  latest_job_status?: JobStatus;
+  job?: ExecutionJob | null;
   status: 'created' | 'prompt_copied' | 'completed';
   created_at: string;
   prompt_copied_at: string | null;
@@ -308,6 +450,9 @@ export interface DashboardData {
   tasks_completed: number;
   v2_tasks_total: number;
   v2_tasks_completed: number;
+  jobs_queued?: number;
+  jobs_running?: number;
+  jobs_waiting_for_user?: number;
   v1_task_events_total: number;
   v1_task_events_completed: number;
   posts_total: number;
@@ -320,6 +465,7 @@ export interface DashboardData {
   media_images_count: number;
   video_scripts_count: number;
   uploaded_videos_count: number;
+  content_examples_count?: number;
   upcoming_posts: PostRecord[];
   recent_activities: ActivityEvent[];
   last_sync: SyncReport | null;
@@ -374,5 +520,6 @@ export interface SettingsData {
     note: string;
   };
   ai_api_mode: string;
+  providers?: ProviderHealth[];
   sync_logs: SyncReport[];
 }

@@ -4,11 +4,16 @@ import { MarketingRepository } from './MarketingRepository.js';
 
 function createEmptyDb() {
   return {
-    schema_version: '2.0',
+    schema_version: '2.1',
     updated_at: null,
     runs: [],
     posts: [],
     tasks: [],
+    jobs: [],
+    execution_logs: [],
+    chat_messages: [],
+    content_feedback: [],
+    content_examples: [],
     media: [],
     activity_events: [],
     sync_logs: []
@@ -46,9 +51,10 @@ export class JsonMarketingRepository extends MarketingRepository {
     const payload = {
       ...createEmptyDb(),
       ...nextState,
+      schema_version: '2.1',
       updated_at: new Date().toISOString()
     };
-    const tmpPath = `${this.dbPath}.${process.pid}.${Date.now()}.tmp`;
+    const tmpPath = `${this.dbPath}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 6)}.tmp`;
     fs.writeFileSync(tmpPath, JSON.stringify(payload, null, 2), 'utf8');
     fs.renameSync(tmpPath, this.dbPath);
     return payload;

@@ -182,6 +182,7 @@ export async function syncV1ToRepository({ workspaceRoot, repository }) {
   const nextRunsMap = new Map(state.runs.map((r) => [r.run_id, r]));
   let nextActivityEvents = [...state.activity_events];
   const nextTasks = [...state.tasks];
+  const nextJobs = [...(state.jobs ?? [])];
 
   for (const runId of runDirs) {
     report.scanned_runs += 1;
@@ -409,7 +410,7 @@ export async function syncV1ToRepository({ workspaceRoot, repository }) {
     ];
     report.activity_events_synced += activityLines.length;
 
-    // Link verified output back to matching V2 Task if one matches by task_id or run_id
+    // Link verified output back to matching V2 Task & Job if one matches by task_id or run_id
     for (let i = 0; i < nextTasks.length; i++) {
       const task = nextTasks[i];
       if ((linkedTaskId && task.task_id === linkedTaskId) || task.run_id === runId) {
@@ -417,6 +418,7 @@ export async function syncV1ToRepository({ workspaceRoot, repository }) {
           nextTasks[i] = {
             ...task,
             status: 'completed',
+            latest_job_status: 'completed',
             linked_run_id: runId,
             completed_at: report.synced_at,
             validated_post_count: rawPosts.length
@@ -425,8 +427,24 @@ export async function syncV1ToRepository({ workspaceRoot, repository }) {
         } else {
           nextTasks[i] = {
             ...task,
+            latest_job_status: 'completed',
             linked_run_id: runId,
             validated_post_count: rawPosts.length
+          };
+        }
+      }
+    }
+
+    for (let i = 0; i < nextJobs.length; i++) {
+      const job = nextJobs[i];
+      if ((linkedTaskId && job.task_id === linkedTaskId) || job.run_id === runId) {
+        if (job.status !== 'completed') {
+          nextJobs[i] = {
+            ...job,
+            status: 'completed',
+            finished_at: report.synced_at,
+            error: null,
+            error_code: null
           };
         }
       }
@@ -441,7 +459,8 @@ export async function syncV1ToRepository({ workspaceRoot, repository }) {
     posts: [...nextPostsMap.values()],
     media: [...nextMediaMap.values()],
     activity_events: nextActivityEvents,
-    tasks: nextTasks
+    tasks: nextTasks,
+    jobs: nextJobs
   });
   await repository.appendSyncLog(report);
 

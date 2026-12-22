@@ -3,39 +3,75 @@ import {
   Alert,
   Button,
   Card,
+  Checkbox,
   Descriptions,
   Drawer,
   Empty,
+  Form,
   Input,
   Modal,
+  Popconfirm,
+  Radio,
   Segmented,
   Select,
+  Skeleton,
   Space,
+  Switch,
   Table,
   Tag,
   Typography,
   message
 } from 'antd';
 import {
+  BookOutlined,
   CheckOutlined,
   CloseOutlined,
   CopyOutlined,
+  DeleteOutlined,
   DownloadOutlined,
   EditOutlined,
   EyeOutlined,
   FileTextOutlined,
   LinkOutlined,
   RollbackOutlined,
-  SafetyCertificateOutlined
+  SafetyCertificateOutlined,
+  StarOutlined,
+  WarningOutlined
 } from '@ant-design/icons';
 import { api } from '../api/client';
-import type { FanpageConfig, MediaItem, PostRecord, TopicItem } from '../types';
+import type {
+  ContentExampleItem,
+  ContentFeedbackItem,
+  FanpageConfig,
+  MediaItem,
+  PostRecord,
+  TopicItem
+} from '../types';
 import { PostStatusTag } from '../components/StatusTag';
 
 interface ContentPageProps {
   refreshSignal: number;
   onDataChanged: () => void;
 }
+
+const CHECKLIST_LABELS: Record<string, string> = {
+  team_names: 'Tên đội bóng chính xác',
+  player_names: 'Tên cầu thủ chính xác',
+  tournament: 'Tên giải đấu',
+  season: 'Mùa giải',
+  match_datetime: 'Ngày giờ thi đấu (+07:00)',
+  score: 'Tỷ số trận đấu',
+  standings: 'Bảng xếp hạng / Điểm số',
+  source_urls: 'Nguồn dẫn URL thực tế',
+  verified_at: 'Thời điểm kiểm chứng (+07:00)',
+  valid_price_promo: 'Giá & ưu đãi còn hiệu lực (hoặc không bịa)',
+  verified_hotline: 'Hotline đã xác nhận',
+  service_area: 'Địa bàn đúng phạm vi',
+  service_commitments: 'Không cam kết dịch vụ sai',
+  asset_rights: 'Quyền sử dụng logo / ảnh / video',
+  brand_tone: 'Đúng giọng văn thương hiệu',
+  formatting_and_footer: 'Đúng định dạng & footer'
+};
 
 export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataChanged }) => {
   const [posts, setPosts] = useState<PostRecord[]>([]);
@@ -54,12 +90,24 @@ export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataC
   const [sourcesPost, setSourcesPost] = useState<PostRecord | null>(null);
   const [editPost, setEditPost] = useState<PostRecord | null>(null);
   const [editCaption, setEditCaption] = useState('');
+  const [editReason, setEditReason] = useState('');
   const [editAssetId, setEditAssetId] = useState<string>('');
   const [savingEdit, setSavingEdit] = useState(false);
 
   const [actionPost, setActionPost] = useState<{ post: PostRecord; mode: 'revision' | 'reject' } | null>(null);
   const [actionNote, setActionNote] = useState('');
   const [scriptModal, setScriptModal] = useState<{ title: string; content: string } | null>(null);
+
+  const [checklistPost, setChecklistPost] = useState<PostRecord | null>(null);
+  const [checklistItems, setChecklistItems] = useState<Record<string, boolean>>({});
+  const [checklistConflict, setChecklistConflict] = useState(false);
+  const [checklistNotes, setChecklistNotes] = useState('');
+
+  const [feedbackPost, setFeedbackPost] = useState<PostRecord | null>(null);
+  const [feedbackForm] = Form.useForm();
+  const [memoryOpen, setMemoryOpen] = useState(false);
+  const [examples, setExamples] = useState<ContentExampleItem[]>([]);
+  const [feedbackList, setFeedbackList] = useState<ContentFeedbackItem[]>([]);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -90,9 +138,35 @@ export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataC
     void loadData();
   }, [loadData, refreshSignal]);
 
+  const openMemoryDrawer = async () => {
+    setMemoryOpen(true);
+    try {
+      const res = await api.getContentMemory(pageFilter ? { page_id: pageFilter } : undefined);
+      setExamples(res.examples);
+      setFeedbackList(res.feedback);
+    } catch {
+      message.error('Lỗi tải bộ nhớ Content');
+    }
+  };
+
+  const handleCheckDuplicates = async () => {
+    try {
+      const res = await api.checkDuplicates(false);
+      if (res.issues_count === 0) {
+        message.success('Không phát hiện bài viết trùng hoặc gần giống câu chữ.');
+      } else {
+        message.warning(`Phát hiện ${res.issues_count} cảnh báo trùng lặp / cùng chủ đề trong ngày!`);
+      }
+      await loadData();
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : 'Lỗi kiểm tra trùng lặp');
+    }
+  };
+
   const openEditModal = (post: PostRecord) => {
     setEditPost(post);
     setEditCaption(post.effective_caption);
+    setEditReason('');
     setEditAssetId(post.override_asset_id ?? '');
   };
 
@@ -102,7 +176,8 @@ export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataC
     try {
       const res = await api.updatePost(editPost.uid, {
         edited_caption: editCaption,
-        override_asset_id: editAssetId || null
+        override_asset_id: editAssetId || null,
+        edit_reason: editReason || undefined
       });
       if (res.post.v2_status === 'revision_requested' && editPost.v2_status === 'approved') {
         message.warning('Nội dung/poster thay đổi sau khi duyệt nên hiệu lực duyệt cũ đã bị hủy. Cần kiểm duyệt lại!');
@@ -119,6 +194,49 @@ export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataC
       message.error(err instanceof Error ? err.message : 'Lỗi lưu chỉnh sửa');
     } finally {
       setSavingEdit(false);
+    }
+  };
+
+  const openChecklistModal = (post: PostRecord) => {
+    setChecklistPost(post);
+    setChecklistItems({ ...(post.review_checklist?.items ?? {}) });
+    setChecklistConflict(Boolean(post.review_checklist?.conflict_detected));
+    setChecklistNotes(post.review_checklist?.notes ?? '');
+  };
+
+  const handleSaveChecklist = async () => {
+    if (!checklistPost) return;
+    try {
+      const res = await api.updateReviewChecklist(checklistPost.uid, {
+        items: checklistItems,
+        conflict_detected: checklistConflict,
+        verified_content_matches_source: !checklistConflict,
+        notes: checklistNotes
+      });
+      if (res.post.v2_status === 'blocked') {
+        message.warning(`Bài ${checklistPost.post_id} đã chuyển sang blocked do phát hiện mâu thuẫn/thiếu căn cứ.`);
+      } else {
+        message.success(`Đã lưu đối chiếu nguồn cho ${checklistPost.post_id}`);
+      }
+      setChecklistPost(null);
+      await loadData();
+      onDataChanged();
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : 'Lỗi lưu checklist');
+    }
+  };
+
+  const handleSubmitFeedback = async () => {
+    if (!feedbackPost) return;
+    try {
+      const vals = await feedbackForm.validateFields();
+      await api.submitPostFeedback(feedbackPost.uid, vals);
+      message.success('Đã ghi nhận phản hồi vào bộ nhớ ứng dụng cho Fanpage.');
+      setFeedbackPost(null);
+      feedbackForm.resetFields();
+      onDataChanged();
+    } catch (err) {
+      if (err instanceof Error) message.error(err.message);
     }
   };
 
@@ -212,18 +330,18 @@ export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataC
       <Alert
         type="info"
         showIcon
-        message="Tách biệt dữ liệu gốc V1 và trạng thái duyệt V2"
-        description="Mọi chỉnh sửa hoặc phê duyệt trong Kho Content được lưu riêng tại kho V2, không ghi đè output/<run-id>/posts.json. Nếu bài đã duyệt bị sửa nội dung hoặc đổi poster, hiệu lực duyệt cũ tự động bị hủy."
+        message="Kiểm duyệt nguồn tin, chống trùng lặp & Bộ nhớ phản hồi từng Fanpage"
+        description="HTTP 200 hoặc verified:true không thay thế đối chiếu nội dung thực tế. Mọi đánh giá Tốt / Mẫu yêu thích được lưu riêng vào bộ nhớ ứng dụng cho từng Fanpage (không tự sửa Skills)."
       />
 
       <Card>
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <Space wrap>
-            <Input.Search placeholder="Tìm bài viết, caption..." allowClear style={{ width: 220 }} value={q} onChange={(e) => setQ(e.target.value)} />
+            <Input.Search placeholder="Tìm bài viết, caption..." allowClear style={{ width: 210 }} value={q} onChange={(e) => setQ(e.target.value)} />
             <Select
               allowClear
               placeholder="Fanpage"
-              style={{ width: 170 }}
+              style={{ width: 165 }}
               value={pageFilter || undefined}
               onChange={(v) => setPageFilter(v ?? '')}
               options={fanpages.map((fp) => ({ value: fp.id, label: fp.id }))}
@@ -231,7 +349,7 @@ export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataC
             <Select
               allowClear
               placeholder="Chủ đề"
-              style={{ width: 150 }}
+              style={{ width: 145 }}
               value={topicFilter || undefined}
               onChange={(v) => setTopicFilter(v ?? '')}
               options={topics.map((t) => ({ value: t.code, label: t.label }))}
@@ -239,7 +357,7 @@ export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataC
             <Select
               allowClear
               placeholder="Trạng thái V2"
-              style={{ width: 175 }}
+              style={{ width: 170 }}
               value={statusFilter || undefined}
               onChange={(v) => setStatusFilter(v ?? '')}
               options={[
@@ -254,10 +372,18 @@ export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataC
           </Space>
 
           <Space wrap>
+            <Button icon={<WarningOutlined />} onClick={handleCheckDuplicates}>
+              Kiểm tra trùng lặp
+            </Button>
+            <Button icon={<BookOutlined />} onClick={openMemoryDrawer}>
+              Bộ nhớ Content
+            </Button>
             {selectedRowKeys.length > 0 && (
-              <Button type="primary" icon={<CheckOutlined />} onClick={handleBatchApprove}>
-                Phê duyệt hàng loạt ({selectedRowKeys.length})
-              </Button>
+              <Popconfirm title={`Phê duyệt hàng loạt ${selectedRowKeys.length} bài đã chọn?`} onConfirm={handleBatchApprove}>
+                <Button type="primary" icon={<CheckOutlined />}>
+                  Phê duyệt hàng loạt ({selectedRowKeys.length})
+                </Button>
+              </Popconfirm>
             )}
             <Segmented
               value={viewMode}
@@ -271,14 +397,17 @@ export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataC
           </Space>
         </div>
 
-        {posts.length === 0 && !loading ? (
+        {loading && posts.length === 0 ? (
+          <Skeleton active paragraph={{ rows: 8 }} />
+        ) : posts.length === 0 ? (
           <Empty description='Chưa có bài viết nào. Bấm "Đồng bộ V1" ở thanh trên để nhập từ output/.' />
         ) : viewMode === 'list' ? (
           <Table<PostRecord>
             rowKey="uid"
             loading={loading}
             dataSource={posts}
-            scroll={{ x: 1120 }}
+            pagination={{ pageSize: 10 }}
+            scroll={{ x: 980 }}
             rowSelection={{
               selectedRowKeys,
               onChange: setSelectedRowKeys
@@ -286,7 +415,7 @@ export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataC
             columns={[
               {
                 title: 'ID / Fanpage',
-                width: 170,
+                width: 155,
                 render: (_, p) => (
                   <div className="text-xs">
                     <div className="font-mono font-semibold text-slate-800">{p.post_id}</div>
@@ -299,16 +428,16 @@ export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataC
               },
               {
                 title: 'Poster',
-                width: 84,
+                width: 72,
                 render: (_, p) =>
                   p.effective_media && ['png', 'jpg', 'jpeg', 'webp', 'svg'].includes(p.effective_media.format_type) ? (
                     <img
                       src={api.getMediaFileUrl(p.effective_media.id)}
                       alt={p.post_id}
-                      className="w-14 h-14 object-cover rounded border border-slate-200"
+                      className="w-12 h-12 object-cover rounded border border-slate-200"
                     />
                   ) : (
-                    <div className="w-14 h-14 rounded bg-slate-100 flex items-center justify-center text-[10px] text-slate-400">
+                    <div className="w-12 h-12 rounded bg-slate-100 flex items-center justify-center text-[10px] text-slate-400">
                       {p.v1_visual?.kind === 'brief' ? 'Brief' : 'Không ảnh'}
                     </div>
                   )
@@ -316,23 +445,28 @@ export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataC
               {
                 title: 'Tiêu đề & Nội dung',
                 render: (_, p) => (
-                  <div className="max-w-md space-y-1">
+                  <div className="max-w-xs space-y-1">
                     <div className="font-semibold text-xs text-slate-800 line-clamp-1">{getHeadline(p)}</div>
                     <Typography.Paragraph ellipsis={{ rows: 2 }} style={{ marginBottom: 0 }} className="text-xs text-slate-600">
                       {p.effective_caption || '(Trống)'}
                     </Typography.Paragraph>
-                    {p.edited_caption !== null && <Tag color="cyan">Đã chỉnh sửa trên V2</Tag>}
-                    {p.video_script_media && (
-                      <Button size="small" type="link" icon={<FileTextOutlined />} onClick={() => handleOpenVideoScript(p)} style={{ padding: 0 }}>
-                        Kịch bản video
-                      </Button>
-                    )}
+                    <Space wrap size={4}>
+                      {p.edited_caption !== null && <Tag color="cyan">Đã sửa v{p.version ?? 1}</Tag>}
+                      {(p.duplicate_issues?.length ?? 0) > 0 && (
+                        <Tag color="volcano">Cảnh báo trùng ({p.duplicate_issues!.length})</Tag>
+                      )}
+                      {p.video_script_media && (
+                        <Button size="small" type="link" icon={<FileTextOutlined />} onClick={() => handleOpenVideoScript(p)} style={{ padding: 0 }}>
+                          Kịch bản video
+                        </Button>
+                      )}
+                    </Space>
                   </div>
                 )
               },
               {
-                title: 'Nguồn & Lịch dự kiến',
-                width: 175,
+                title: 'Nguồn & Đối chiếu',
+                width: 155,
                 render: (_, p) => (
                   <div className="text-xs space-y-1">
                     <div>
@@ -344,6 +478,12 @@ export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataC
                         <span className="text-slate-400">Không nguồn ({p.content_type})</span>
                       )}
                     </div>
+                    <div>
+                      <Button size="small" type="link" style={{ padding: 0 }} onClick={() => openChecklistModal(p)}>
+                        Đối chiếu ({Object.values(p.review_checklist?.items ?? {}).filter(Boolean).length}/
+                        {Object.keys(p.review_checklist?.items ?? {}).length})
+                      </Button>
+                    </div>
                     <div className="font-mono text-[11px] text-slate-500">
                       {p.scheduled_at ? p.scheduled_at.replace('+07:00', '') : 'Chưa có lịch'}
                     </div>
@@ -352,7 +492,7 @@ export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataC
               },
               {
                 title: 'Trạng thái (V1 → V2)',
-                width: 170,
+                width: 145,
                 render: (_, p) => (
                   <div className="space-y-1">
                     <div className="text-[11px] text-slate-400">V1: {p.v1_status}</div>
@@ -364,7 +504,7 @@ export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataC
               },
               {
                 title: 'Thao tác',
-                width: 260,
+                width: 245,
                 render: (_, p) => (
                   <Space wrap size="small">
                     <Button size="small" icon={<EyeOutlined />} onClick={() => setDetailPost(p)}>
@@ -373,28 +513,39 @@ export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataC
                     <Button size="small" icon={<EditOutlined />} onClick={() => openEditModal(p)}>
                       Sửa
                     </Button>
+                    <Button
+                      size="small"
+                      icon={<StarOutlined />}
+                      onClick={() => {
+                        setFeedbackPost(p);
+                        feedbackForm.setFieldsValue({ rating: 'good', save_as_example: false });
+                      }}
+                    >
+                      Đánh giá
+                    </Button>
                     <Button size="small" icon={<CopyOutlined />} onClick={() => copyCaption(p.effective_caption)} />
                     {p.effective_media && (
-                      <Button
-                        size="small"
-                        icon={<DownloadOutlined />}
-                        href={api.getMediaFileUrl(p.effective_media.id, true)}
-                      />
+                      <Button size="small" icon={<DownloadOutlined />} href={api.getMediaFileUrl(p.effective_media.id, true)} />
                     )}
                     {p.v2_status === 'revision_requested' && p.v1_status !== 'blocked' && (
                       <Button size="small" icon={<SafetyCertificateOutlined />} onClick={() => handleMarkReviewed(p)}>
                         Đạt kiểm lại
                       </Button>
                     )}
-                    <Button
-                      size="small"
-                      type="primary"
-                      icon={<CheckOutlined />}
+                    <Popconfirm
+                      title={`Phê duyệt bài ${p.post_id} trong V2?`}
                       disabled={p.v2_status !== 'ready_for_review' || p.v1_status === 'blocked'}
-                      onClick={() => handleApprove(p)}
+                      onConfirm={() => handleApprove(p)}
                     >
-                      Duyệt
-                    </Button>
+                      <Button
+                        size="small"
+                        type="primary"
+                        icon={<CheckOutlined />}
+                        disabled={p.v2_status !== 'ready_for_review' || p.v1_status === 'blocked'}
+                      >
+                        Duyệt
+                      </Button>
+                    </Popconfirm>
                     <Button
                       size="small"
                       icon={<RollbackOutlined />}
@@ -439,15 +590,16 @@ export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataC
                   <Button key="edit" type="link" size="small" onClick={() => openEditModal(p)}>
                     Sửa
                   </Button>,
-                  <Button
+                  <Popconfirm
                     key="approve"
-                    type="link"
-                    size="small"
+                    title="Phê duyệt bài viết?"
                     disabled={p.v2_status !== 'ready_for_review' || p.v1_status === 'blocked'}
-                    onClick={() => handleApprove(p)}
+                    onConfirm={() => handleApprove(p)}
                   >
-                    Phê duyệt
-                  </Button>,
+                    <Button type="link" size="small" disabled={p.v2_status !== 'ready_for_review' || p.v1_status === 'blocked'}>
+                      Phê duyệt
+                    </Button>
+                  </Popconfirm>,
                   <Button key="detail" type="link" size="small" onClick={() => setDetailPost(p)}>
                     Chi tiết
                   </Button>
@@ -511,14 +663,19 @@ export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataC
                       Chỉnh sửa
                     </Button>
                   </Space>
-                  <Button
-                    size="small"
-                    type="primary"
+                  <Popconfirm
+                    title="Phê duyệt bài viết trong V2?"
                     disabled={p.v2_status !== 'ready_for_review' || p.v1_status === 'blocked'}
-                    onClick={() => handleApprove(p)}
+                    onConfirm={() => handleApprove(p)}
                   >
-                    Phê duyệt V2
-                  </Button>
+                    <Button
+                      size="small"
+                      type="primary"
+                      disabled={p.v2_status !== 'ready_for_review' || p.v1_status === 'blocked'}
+                    >
+                      Phê duyệt V2
+                    </Button>
+                  </Popconfirm>
                 </div>
               </div>
             ))}
@@ -534,6 +691,16 @@ export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataC
       >
         {detailPost && (
           <div className="space-y-4">
+            {(detailPost.duplicate_issues?.length ?? 0) > 0 && (
+              <Alert
+                type="warning"
+                showIcon
+                message="Phát hiện cảnh báo trùng lặp"
+                description={detailPost.duplicate_issues!.map((d, idx) => (
+                  <div key={idx}>• {d.message}</div>
+                ))}
+              />
+            )}
             <Descriptions bordered size="small" column={1}>
               <Descriptions.Item label="UID">{detailPost.uid}</Descriptions.Item>
               <Descriptions.Item label="Fanpage">
@@ -542,9 +709,8 @@ export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataC
               <Descriptions.Item label="Chủ đề / Phân loại">
                 {detailPost.topic_label} ({detailPost.topic}) · {detailPost.content_type}
               </Descriptions.Item>
-              <Descriptions.Item label="Trạng thái V1 gốc">{detailPost.v1_status}</Descriptions.Item>
-              <Descriptions.Item label="Trạng thái V2">
-                <PostStatusTag status={detailPost.v2_status} />
+              <Descriptions.Item label="Trạng thái V1 / V2">
+                V1: {detailPost.v1_status} · <PostStatusTag status={detailPost.v2_status} />
               </Descriptions.Item>
               <Descriptions.Item label="Thời gian dự kiến (+07:00)">{detailPost.scheduled_at || 'Chưa có lịch'}</Descriptions.Item>
               <Descriptions.Item label="Visual">
@@ -562,7 +728,7 @@ export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataC
             </Descriptions>
 
             <div>
-              <Typography.Text strong>Caption hiện hành:</Typography.Text>
+              <Typography.Text strong>Caption hiện hành (v{detailPost.version ?? 1}):</Typography.Text>
               <pre className="mt-2 whitespace-pre-wrap bg-slate-50 p-3 rounded border border-slate-200 text-xs">
                 {detailPost.effective_caption}
               </pre>
@@ -580,6 +746,144 @@ export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataC
             </div>
           </div>
         )}
+      </Drawer>
+
+      <Modal
+        width={680}
+        open={Boolean(checklistPost)}
+        title={`Checklist Kiểm duyệt & Đối chiếu nguồn — ${checklistPost?.post_id}`}
+        onCancel={() => setChecklistPost(null)}
+        onOk={handleSaveChecklist}
+        okText="Lưu kết quả kiểm duyệt"
+      >
+        {checklistPost && (
+          <div className="space-y-3">
+            <Alert
+              type="warning"
+              showIcon
+              message="Lưu ý: HTTP 200 hoặc verified:true trong JSON KHÔNG thay thế đối chiếu nội dung bài viết với nguồn tin thực tế."
+            />
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+              {Object.entries(checklistItems).map(([k, val]) => (
+                <Checkbox
+                  key={k}
+                  checked={val}
+                  onChange={(e) => setChecklistItems((prev) => ({ ...prev, [k]: e.target.checked }))}
+                >
+                  {CHECKLIST_LABELS[k] ?? k}
+                </Checkbox>
+              ))}
+            </div>
+            <div className="border-t border-slate-100 pt-3 flex items-center justify-between">
+              <span className="text-xs font-medium text-red-600">Phát hiện nguồn tin mâu thuẫn / không đủ căn cứ (tự chuyển blocked):</span>
+              <Switch checked={checklistConflict} onChange={setChecklistConflict} />
+            </div>
+            <Input.TextArea
+              rows={2}
+              placeholder="Ghi chú kiểm chứng nguồn tin / lý do mâu thuẫn..."
+              value={checklistNotes}
+              onChange={(e) => setChecklistNotes(e.target.value)}
+            />
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={Boolean(feedbackPost)}
+        title={`Đánh giá chất lượng & Bộ nhớ Fanpage — ${feedbackPost?.post_id}`}
+        onCancel={() => setFeedbackPost(null)}
+        onOk={handleSubmitFeedback}
+        okText="Lưu phản hồi"
+      >
+        <Form form={feedbackForm} layout="vertical" size="small">
+          <Alert
+            type="info"
+            className="mb-3"
+            message="Phản hồi lưu vào bộ nhớ ứng dụng của Fanpage để Marketing Manager tham khảo khi viết bài mới; không tự sửa Skills."
+          />
+          <Form.Item name="rating" label="Mức đánh giá" rules={[{ required: true }]}>
+            <Radio.Group>
+              <Space direction="vertical">
+                <Radio value="good">Tốt</Radio>
+                <Radio value="favorite_sample">Nội dung mẫu yêu thích (lưu vào Kho Examples)</Radio>
+                <Radio value="needs_improvement">Cần cải thiện</Radio>
+                <Radio value="not_suitable">Không phù hợp</Radio>
+              </Space>
+            </Radio.Group>
+          </Form.Item>
+          <Form.Item name="save_as_example" label="Lưu vào Kho Content Examples của Fanpage?" valuePropName="checked">
+            <Switch />
+          </Form.Item>
+          <Form.Item name="edit_reason" label="Lý do chỉnh sửa (nếu có)">
+            <Input placeholder="vd: Sửa câu mở đầu cho tự nhiên hơn..." />
+          </Form.Item>
+          <Form.Item name="feedback_note" label="Phản hồi chi tiết">
+            <Input.TextArea rows={3} />
+          </Form.Item>
+        </Form>
+      </Modal>
+
+      <Drawer
+        width={760}
+        open={memoryOpen}
+        onClose={() => setMemoryOpen(false)}
+        title="Bộ nhớ Content Examples & Lịch sử phản hồi"
+      >
+        <div className="space-y-5">
+          <div>
+            <Typography.Title level={5}>Kho Content Examples ({examples.length})</Typography.Title>
+            {examples.length === 0 ? (
+              <Empty description="Chưa có mẫu bài yêu thích nào được lưu." />
+            ) : (
+              <div className="space-y-3">
+                {examples.map((ex) => (
+                  <Card
+                    key={ex.id}
+                    size="small"
+                    extra={
+                      <Button
+                        size="small"
+                        danger
+                        icon={<DeleteOutlined />}
+                        onClick={async () => {
+                          await api.deleteContentExample(ex.id);
+                          await openMemoryDrawer();
+                        }}
+                      />
+                    }
+                  >
+                    <Space size={4} className="mb-1">
+                      <Tag color="blue">{ex.page_id}</Tag>
+                      <Tag color="orange">{ex.topic}</Tag>
+                      <Tag color="green">{ex.rating}</Tag>
+                    </Space>
+                    <div className="text-xs whitespace-pre-wrap">{ex.caption}</div>
+                  </Card>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div>
+            <Typography.Title level={5}>Lịch sử phản hồi ({feedbackList.length})</Typography.Title>
+            {feedbackList.length === 0 ? (
+              <Empty description="Chưa có phản hồi người dùng." />
+            ) : (
+              <Table<ContentFeedbackItem>
+                rowKey="id"
+                size="small"
+                pagination={{ pageSize: 6 }}
+                dataSource={feedbackList}
+                columns={[
+                  { title: 'Bài / Fanpage', render: (_, f) => `${f.post_id} (${f.page_id})` },
+                  { title: 'Đánh giá', dataIndex: 'rating', render: (r) => <Tag>{r}</Tag> },
+                  { title: 'Phản hồi', dataIndex: 'feedback_note' },
+                  { title: 'Phiên bản', dataIndex: 'version', render: (v) => `v${v}` }
+                ]}
+              />
+            )}
+          </div>
+        </div>
       </Drawer>
 
       <Modal
@@ -605,6 +909,17 @@ export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataC
                 Caption chỉnh sửa:
               </Typography.Text>
               <Input.TextArea rows={10} value={editCaption} onChange={(e) => setEditCaption(e.target.value)} className="mt-1" />
+            </div>
+            <div>
+              <Typography.Text strong className="text-xs">
+                Lý do chỉnh sửa:
+              </Typography.Text>
+              <Input
+                value={editReason}
+                onChange={(e) => setEditReason(e.target.value)}
+                placeholder="vd: Rút gọn đoạn mở bài..."
+                className="mt-1"
+              />
             </div>
             <div>
               <Typography.Text strong className="text-xs">

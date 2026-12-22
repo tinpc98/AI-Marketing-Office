@@ -1,15 +1,18 @@
-import React, { useState } from 'react';
+import React, { Suspense, lazy, useState } from 'react';
 import { Route, Routes } from 'react-router-dom';
+import { Card, Skeleton } from 'antd';
 import { AppLayout } from './components/AppLayout';
-import { DashboardPage } from './pages/DashboardPage';
-import { TeamPage } from './pages/TeamPage';
-import { FanpagesPage } from './pages/FanpagesPage';
-import { TasksPage } from './pages/TasksPage';
-import { ContentPage } from './pages/ContentPage';
-import { MediaPage } from './pages/MediaPage';
-import { CalendarPage } from './pages/CalendarPage';
-import { AnalyticsPage } from './pages/AnalyticsPage';
-import { SettingsPage } from './pages/SettingsPage';
+
+const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage })));
+const ChatDispatchPage = lazy(() => import('./pages/ChatDispatchPage').then((m) => ({ default: m.ChatDispatchPage })));
+const TeamPage = lazy(() => import('./pages/TeamPage').then((m) => ({ default: m.TeamPage })));
+const FanpagesPage = lazy(() => import('./pages/FanpagesPage').then((m) => ({ default: m.FanpagesPage })));
+const TasksPage = lazy(() => import('./pages/TasksPage').then((m) => ({ default: m.TasksPage })));
+const ContentPage = lazy(() => import('./pages/ContentPage').then((m) => ({ default: m.ContentPage })));
+const MediaPage = lazy(() => import('./pages/MediaPage').then((m) => ({ default: m.MediaPage })));
+const CalendarPage = lazy(() => import('./pages/CalendarPage').then((m) => ({ default: m.CalendarPage })));
+const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage').then((m) => ({ default: m.AnalyticsPage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 
 export const App: React.FC = () => {
   const [refreshSignal, setRefreshSignal] = useState(0);
@@ -17,17 +20,26 @@ export const App: React.FC = () => {
 
   return (
     <AppLayout onSyncCompleted={bumpRefresh}>
-      <Routes>
-        <Route path="/" element={<DashboardPage refreshSignal={refreshSignal} />} />
-        <Route path="/team" element={<TeamPage refreshSignal={refreshSignal} />} />
-        <Route path="/fanpages" element={<FanpagesPage refreshSignal={refreshSignal} onDataChanged={bumpRefresh} />} />
-        <Route path="/tasks" element={<TasksPage refreshSignal={refreshSignal} onDataChanged={bumpRefresh} />} />
-        <Route path="/content" element={<ContentPage refreshSignal={refreshSignal} onDataChanged={bumpRefresh} />} />
-        <Route path="/media" element={<MediaPage refreshSignal={refreshSignal} onDataChanged={bumpRefresh} />} />
-        <Route path="/calendar" element={<CalendarPage refreshSignal={refreshSignal} onDataChanged={bumpRefresh} />} />
-        <Route path="/analytics" element={<AnalyticsPage refreshSignal={refreshSignal} />} />
-        <Route path="/settings" element={<SettingsPage refreshSignal={refreshSignal} onDataChanged={bumpRefresh} />} />
-      </Routes>
+      <Suspense
+        fallback={
+          <Card>
+            <Skeleton active paragraph={{ rows: 8 }} />
+          </Card>
+        }
+      >
+        <Routes>
+          <Route path="/" element={<DashboardPage refreshSignal={refreshSignal} />} />
+          <Route path="/dispatch" element={<ChatDispatchPage refreshSignal={refreshSignal} onDataChanged={bumpRefresh} />} />
+          <Route path="/team" element={<TeamPage refreshSignal={refreshSignal} />} />
+          <Route path="/fanpages" element={<FanpagesPage refreshSignal={refreshSignal} onDataChanged={bumpRefresh} />} />
+          <Route path="/tasks" element={<TasksPage refreshSignal={refreshSignal} onDataChanged={bumpRefresh} />} />
+          <Route path="/content" element={<ContentPage refreshSignal={refreshSignal} onDataChanged={bumpRefresh} />} />
+          <Route path="/media" element={<MediaPage refreshSignal={refreshSignal} onDataChanged={bumpRefresh} />} />
+          <Route path="/calendar" element={<CalendarPage refreshSignal={refreshSignal} onDataChanged={bumpRefresh} />} />
+          <Route path="/analytics" element={<AnalyticsPage refreshSignal={refreshSignal} />} />
+          <Route path="/settings" element={<SettingsPage refreshSignal={refreshSignal} onDataChanged={bumpRefresh} />} />
+        </Routes>
+      </Suspense>
     </AppLayout>
   );
 };

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Card, Col, Row, Statistic, Table, Tag, Typography, Empty, Timeline, Alert, Spin, Button } from 'antd';
+import { Card, Col, Row, Statistic, Table, Tag, Typography, Empty, Timeline, Alert, Skeleton, Button, Space } from 'antd';
 import {
   FacebookOutlined,
   TeamOutlined,
@@ -8,7 +8,8 @@ import {
   StopOutlined,
   PictureOutlined,
   VideoCameraOutlined,
-  CarryOutOutlined
+  CarryOutOutlined,
+  MessageOutlined
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
@@ -49,9 +50,9 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ refreshSignal }) =
 
   if (loading && !data) {
     return (
-      <div className="flex justify-center py-16">
-        <Spin size="large" />
-      </div>
+      <Card>
+        <Skeleton active paragraph={{ rows: 10 }} />
+      </Card>
     );
   }
 
@@ -66,8 +67,15 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ refreshSignal }) =
       <Alert
         type="info"
         showIcon
-        message="Hệ thống vận hành cục bộ (V2) — Số liệu tổng hợp trực tiếp từ dữ liệu thực tế"
-        description="Mọi chỉ số dưới đây được tính từ thư mục knowledge/fanpages/, .agents/skills/, output/ và dữ liệu duyệt V2. Chưa kết nối Facebook hay API AI trả phí."
+        message="AI Marketing Office V2.1 — Số liệu tổng hợp trực tiếp từ dữ liệu thực tế"
+        description="Hỗ trợ giao việc cho Trưởng phòng (Manual Antigravity / Codex CLI khi bạn xác nhận), quản lý đa Fanpage, chống trùng lặp và bộ nhớ phản hồi. Chưa kết nối Facebook hay API AI trả phí."
+        action={
+          <Space>
+            <Button size="small" type="primary" icon={<MessageOutlined />} onClick={() => navigate('/dispatch')}>
+              Giao việc AI
+            </Button>
+          </Space>
+        }
       />
 
       <Row gutter={[16, 16]}>
@@ -87,8 +95,17 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ refreshSignal }) =
           </Card>
         </Col>
         <Col xs={24} sm={12} lg={6}>
-          <Card hoverable onClick={() => navigate('/tasks')}>
-            <Statistic title="Tổng số nhiệm vụ" value={data.tasks_total} prefix={<CarryOutOutlined className="text-violet-600" />} />
+          <Card hoverable onClick={() => navigate('/dispatch')}>
+            <Statistic
+              title="Tổng số nhiệm vụ"
+              value={data.tasks_total}
+              prefix={<CarryOutOutlined className="text-violet-600" />}
+              suffix={
+                <span className="text-xs text-slate-500">
+                  ({data.jobs_queued ?? 0} chờ / {data.jobs_running ?? 0} chạy)
+                </span>
+              }
+            />
           </Card>
         </Col>
         <Col xs={24} sm={12} lg={6}>
