@@ -1,6 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import multer from 'multer';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isValidVietnamDateTime } from '../../scripts/check.mjs';
@@ -40,6 +41,16 @@ import {
 import { dryRunPublication, getPublicationMode } from './publishing/publicationService.js';
 import { listPosterTemplates, renderPosterSvg } from './design/posterTemplateEngine.js';
 import { renderSvgToPngBuffer } from './design/posterPngRenderer.js';
+import { MetaGraphClient } from './meta/MetaGraphClient.js';
+import { TokenVault } from './meta/TokenVault.js';
+import { ConnectionRepository } from './meta/ConnectionRepository.js';
+import { FacebookPageService } from './meta/FacebookPageService.js';
+import { MetaOAuthService } from './meta/MetaOAuthService.js';
+import { MetaConnectionService } from './meta/MetaConnectionService.js';
+import { FacebookInsightsService } from './meta/FacebookInsightsService.js';
+import { FacebookPublishingService } from './meta/FacebookPublishingService.js';
+import { LivePublishingService } from './publishing/LivePublishingService.js';
+import { SchedulerWorker } from './scheduler/SchedulerWorker.js';
 
 function readPngDimensions(filePath) {
   try {
@@ -179,6 +190,11 @@ export async function createApp({
   autoSyncOnStartup = false,
   customProviders,
   posterPngRenderer = renderSvgToPngBuffer,
+  metaConfig,
+  metaGraphClient,
+  metaTokenVault,
+  publishingEnabled = process.env.PUBLISHING_ENABLED === 'true',
+  schedulerEnabled = process.env.SCHEDULER_ENABLED === 'true',
   allowedHosts = process.env.APP_ALLOWED_HOSTS,
   allowedOrigins = process.env.APP_ALLOWED_ORIGINS
 } = {}) {
@@ -186,6 +202,32 @@ export async function createApp({
   const resolvedDataDir = path.resolve(dataDir ?? path.join(resolvedRoot, 'data'));
   const repository = new JsonMarketingRepository(resolvedDataDir);
   await repository.init();
+
+  const connectionRepository = new ConnectionRepository(resolvedDataDir);
+  await connectionRepository.init();
+  const graphVersion = metaConfig?.graphVersion ?? process.env.META_GRAPH_API_VERSION ?? 'v27.0';
+  const graphClient = metaGraphClient ?? new MetaGraphClient({ version: graphVersion });
+  const tokenVault = metaTokenVault ?? new TokenVault();
+  const pageService = new FacebookPageService({ graphClient });
+  const oauthService = new MetaOAuthService({ graphClient, repository: connectionRepository, pageService, tokenVault, config: metaConfig });
+  const connectionService = new MetaConnectionService({ repository: connectionRepository, tokenVault, graphClient, pageService, oauthService });
+  const insightsService = new FacebookInsightsService({ graphClient });
+  const facebookPublishingService = new FacebookPublishingService({ graphClient });
+  const livePublishingService = new LivePublishingService({
+    repository,
+    workspaceRoot: resolvedRoot,
+    dataDir: resolvedDataDir,
+    connectionService,
+    pageService,
+    facebookPublishingService,
+    enabled: publishingEnabled
+  });
+  const schedulerWorker = new SchedulerWorker({
+    repository,
+    publishingService: livePublishingService,
+    enabled: schedulerEnabled,
+    onEvent: (event) => console.log(JSON.stringify({ service: 'facebook_scheduler', ...event }))
+  });
 
   if (autoSyncOnStartup) {
     const current = await repository.getState();
@@ -199,6 +241,9 @@ export async function createApp({
     dataDir: resolvedDataDir,
     repository,
     customProviders
+  });
+  void schedulerWorker.start().catch((error) => {
+    console.error(JSON.stringify({ service: 'facebook_scheduler', event: 'publication_scheduler_start_failed', error: error.message }));
   });
 
   const app = express();
@@ -297,10 +342,11 @@ export async function createApp({
     '/api/health',
     asyncHandler(async (_req, res) => {
       const providers = await aiExec.getProvidersHealth();
+      const metaStatus = await connectionService.getStatus();
       res.json({
         ok: true,
         mode: 'local-v3',
-        facebook_connected: false,
+        facebook_connected: metaStatus.status === 'connected',
         ai_api_enabled: false,
         providers_ready: providers.filter((p) => p.ready).map((p) => p.provider_id),
         recovered_interrupted_jobs: aiExec.recoveredCount
@@ -335,6 +381,10 @@ export async function createApp({
         .map((p) => enrichPost(p, media));
 
       const recentActivities = [...events].reverse().slice(0, 10);
+      const publicationStatuses = ['not_scheduled', 'scheduled', 'publishing', 'published', 'failed', 'cancelled', 'unknown_outcome', 'overdue'].map((status) => ({
+        status,
+        count: posts.filter((post) => (post.publication?.status ?? (post.scheduled_at ? 'scheduled' : 'not_scheduled')) === status).length
+      }));
 
       res.json({
         fanpages_total: fanpages.length,
@@ -356,6 +406,7 @@ export async function createApp({
         posts_draft: posts.filter((p) => p.v2_status === 'draft').length,
         posts_revision_requested: posts.filter((p) => p.v2_status === 'revision_requested').length,
         posts_rejected: posts.filter((p) => p.v2_status === 'rejected').length,
+        publication_statuses: publicationStatuses,
         media_images_count: media.filter((m) => ['png', 'jpg', 'jpeg', 'webp', 'svg'].includes(m.format_type)).length,
         video_scripts_count: media.filter((m) => m.category === 'video_script').length,
         uploaded_videos_count: media.filter((m) => m.category === 'video' && m.is_rendered_video).length,
@@ -459,6 +510,93 @@ export async function createApp({
       return res.status(error.statusCode ?? 500).json({ error: error.message || 'Không render được poster PNG.' });
     }
   });
+
+  app.post('/api/poster-templates/save-png', asyncHandler(async (req, res) => {
+    const postUid = typeof req.body?.post_uid === 'string' && req.body.post_uid.trim()
+      ? req.body.post_uid.trim()
+      : null;
+    const initialState = await repository.getState();
+    if (postUid && !initialState.posts.some((post) => post.uid === postUid)) {
+      return res.status(404).json({ error: 'Không tìm thấy bài viết cần gắn poster.' });
+    }
+    const result = renderPosterSvg(req.body ?? {});
+    const png = await posterPngRenderer(result.svg);
+    const bytes = Buffer.isBuffer(png) ? png : Buffer.from(png ?? []);
+    if (bytes.length < 24 || bytes.length > 10 * 1024 * 1024 || bytes.toString('hex', 0, 8) !== '89504e470d0a1a0a') {
+      return res.status(415).json({ error: 'Renderer không trả PNG hợp lệ trong giới hạn 10 MB.' });
+    }
+    const width = bytes.readUInt32BE(16);
+    const height = bytes.readUInt32BE(20);
+    if (!width || !height || width > 12000 || height > 12000) {
+      return res.status(415).json({ error: 'Kích thước poster PNG không hợp lệ.' });
+    }
+    const fileName = `poster-${crypto.randomUUID()}.png`;
+    const filePath = path.resolve(repository.uploadsDir, fileName);
+    const tempPath = `${filePath}.${process.pid}.tmp`;
+    fs.writeFileSync(tempPath, bytes, { flag: 'wx', mode: 0o600 });
+    try { fs.renameSync(tempPath, filePath); } catch (error) { fs.rmSync(tempPath, { force: true }); throw error; }
+    try { fs.chmodSync(filePath, 0o600); } catch { /* Windows ACLs follow the account and filesystem. */ }
+
+    const media = {
+      id: `poster::${fileName}`,
+      source_origin: 'v2_upload',
+      run_id: null,
+      task_id: null,
+      page_id: null,
+      post_uid: postUid,
+      category: 'poster',
+      format_type: 'png',
+      title: String(req.body?.title ?? 'Poster tạo bằng Template Studio').trim().slice(0, 200) || 'Poster tạo bằng Template Studio',
+      storage_root: 'uploads',
+      relative_path: fileName,
+      size_bytes: bytes.length,
+      dimensions: { width, height },
+      is_rendered_video: false,
+      is_script_only: false,
+      rights_status: 'needs_check',
+      source_attribution: 'Tạo cục bộ từ Poster Template Studio; người dùng cần xác nhận nội dung và quyền sử dụng trước khi duyệt.',
+      created_at: nowVietnamIso()
+    };
+    let updatedPost = null;
+    try {
+      await repository.updateState((state) => {
+        state.media.unshift(media);
+        if (!postUid) return;
+        const index = state.posts.findIndex((post) => post.uid === postUid);
+        if (index < 0) throw Object.assign(new Error('Bài viết đã bị xóa trước khi lưu poster.'), { statusCode: 409 });
+        const previous = state.posts[index];
+        const post = { ...previous, override_asset_id: media.id, override_asset_path: media.relative_path, version: (previous.version ?? 1) + 1 };
+        const contentHash = computeEffectiveContentHash(post, {
+          workspaceRoot: resolvedRoot,
+          dataDir: resolvedDataDir,
+          mediaList: state.media
+        });
+        if (post.v2_status === 'approved' && post.approved_hash !== contentHash) {
+          post.v2_status = 'revision_requested';
+          post.approved_at = null;
+          post.approved_hash = null;
+          post.requires_rereview = true;
+          if (post.publication?.status === 'scheduled') {
+            post.publication = { ...post.publication, status: 'cancelled', cancelled_at: nowVietnamIso(), cancellation_reason: 'Poster thay đổi sau khi phê duyệt.' };
+          }
+        }
+        post.history = [...(post.history ?? []), {
+          at: nowVietnamIso(),
+          action: post.v2_status === 'revision_requested' ? 'approval_invalidated' : 'poster_saved',
+          status: post.v2_status,
+          note: post.v2_status === 'revision_requested'
+            ? 'Poster mới đã được gắn; hiệu lực phê duyệt cũ bị hủy và cần kiểm duyệt lại.'
+            : 'Poster PNG đã được lưu vào Kho Media và gắn vào bài viết.'
+        }];
+        state.posts[index] = post;
+        updatedPost = post;
+      });
+    } catch (error) {
+      fs.rmSync(filePath, { force: true });
+      throw error;
+    }
+    return res.status(201).json({ media, post: updatedPost ? enrichPost(updatedPost, await repository.getMedia()) : null });
+  }));
 
   // --- AI Execution Engine & Job Queue APIs ---
   app.get(
@@ -1203,6 +1341,9 @@ export async function createApp({
           mediaList: state.media
         });
         post.requires_rereview = false;
+        if (post.scheduled_at && !['published', 'publishing', 'unknown_outcome'].includes(post.publication?.status)) {
+          post.publication = { ...(post.publication ?? {}), status: 'scheduled', approved_at: nowVn };
+        }
         post.history = [
           ...(post.history ?? []),
           { at: nowVn, action: 'batch_approved', status: 'approved', note: 'Phê duyệt hàng loạt bài đủ điều kiện.' }
@@ -1307,6 +1448,9 @@ export async function createApp({
         post.approved_at = null;
         post.approved_hash = null;
         post.requires_rereview = true;
+        if (post.publication?.status === 'scheduled') {
+          post.publication = { ...post.publication, status: 'cancelled', cancelled_at: nowVn, cancellation_reason: 'Nội dung hoặc media thay đổi sau khi phê duyệt.' };
+        }
         post.history = [
           ...(post.history ?? []),
           {
@@ -1498,6 +1642,9 @@ export async function createApp({
       }
 
       const post = { ...state.posts[idx] };
+      if (['published', 'publishing', 'unknown_outcome'].includes(post.publication?.status)) {
+        return res.status(409).json({ error: 'Không thể đổi lịch khi publication đang chạy, đã đăng hoặc chưa xác định kết quả.' });
+      }
       if (post.v2_status === 'approved' && post.approved_hash) {
         const currentHash = computeEffectiveContentHash(post, {
           workspaceRoot: resolvedRoot,
@@ -1525,14 +1672,21 @@ export async function createApp({
       }
 
       const previousScheduledAt = post.scheduled_at ?? null;
+      const nextScheduledAt = scheduled_at ?? null;
+      if (nextScheduledAt) {
+        const conflict = state.posts.find((other) => other.uid !== post.uid
+          && other.page_id === post.page_id
+          && other.scheduled_at
+          && !['cancelled', 'published'].includes(other.publication?.status)
+          && Math.abs(Date.parse(other.scheduled_at) - Date.parse(nextScheduledAt)) < 60 * 60 * 1000);
+        if (conflict) return res.status(409).json({ error: `Lịch xung đột với bài ${conflict.post_id ?? conflict.uid} trong cùng khung 60 phút.` });
+      }
       post.scheduled_at = scheduled_at;
-      if (previousScheduledAt !== (scheduled_at ?? null) && post.publication?.job_id) {
+      if (previousScheduledAt !== nextScheduledAt) {
         post.publication = {
           ...post.publication,
-          status: 'cancelled',
-          job_id: null,
-          cancelled_at: nowVietnamIso(),
-          cancellation_reason: 'Lịch đăng thay đổi; job đã được vô hiệu hóa.'
+          status: nextScheduledAt ? 'scheduled' : 'cancelled',
+          ...(nextScheduledAt ? { scheduled_at: nextScheduledAt, scheduled_by_user_at: nowVietnamIso() } : { cancelled_at: nowVietnamIso(), cancellation_reason: 'Người dùng đã hủy lịch.' })
         };
       }
       post.history = [
@@ -1665,6 +1819,9 @@ export async function createApp({
         mediaList: state.media
       });
       post.requires_rereview = false;
+      if (post.scheduled_at && !['published', 'publishing', 'unknown_outcome'].includes(post.publication?.status)) {
+        post.publication = { ...(post.publication ?? {}), status: 'scheduled', approved_at: nowVn };
+      }
       post.history = [
         ...(post.history ?? []),
         { at: nowVn, action: 'approved', status: 'approved', note: 'Người dùng phê duyệt trong giao diện V3 (chưa đăng Facebook).' }
@@ -1859,16 +2016,77 @@ export async function createApp({
     })
   );
 
+  app.patch('/api/calendar/schedule-batch', asyncHandler(async (req, res) => {
+    const uids = req.body?.uids;
+    const startsAt = req.body?.starts_at;
+    const intervalMinutes = Number(req.body?.interval_minutes ?? 60);
+    if (!Array.isArray(uids) || uids.length < 1 || uids.length > 50 || uids.some((uid) => typeof uid !== 'string' || !uid.trim()) || new Set(uids).size !== uids.length) {
+      return res.status(400).json({ error: 'Chọn từ 1 đến 50 bài viết không trùng.' });
+    }
+    if (!isValidVietnamDateTime(startsAt)) return res.status(400).json({ error: 'Thời điểm bắt đầu phải là ISO hợp lệ với offset +07:00.' });
+    if (!Number.isInteger(intervalMinutes) || intervalMinutes < 60 || intervalMinutes > 1440) {
+      return res.status(400).json({ error: 'Khoảng cách giữa các bài phải từ 60 đến 1440 phút.' });
+    }
+    const state = await repository.getState();
+    const localPages = new Map(readAllFanpageFiles(resolvedRoot).map((file) => [file.data.id, file.data]));
+    const scheduledPosts = [];
+    for (let index = 0; index < uids.length; index += 1) {
+      const postIndex = state.posts.findIndex((post) => post.uid === uids[index]);
+      if (postIndex < 0) return res.status(404).json({ error: `Không tìm thấy bài ${uids[index]}.` });
+      const post = state.posts[postIndex];
+      if (post.v2_status !== 'approved') return res.status(409).json({ error: `Bài ${post.post_id} chưa được phê duyệt.` });
+      if (['published', 'publishing', 'unknown_outcome'].includes(post.publication?.status)) {
+        return res.status(409).json({ error: `Bài ${post.post_id} đang đăng, đã đăng hoặc chưa rõ kết quả.` });
+      }
+      const page = localPages.get(post.page_id);
+      if (!page || page.status !== 'active') return res.status(409).json({ error: `Fanpage ${post.page_id} chưa ở trạng thái active.` });
+      const currentHash = computeEffectiveContentHash(post, { workspaceRoot: resolvedRoot, dataDir: resolvedDataDir, mediaList: state.media });
+      if (!post.approved_hash || post.approved_hash !== currentHash) return res.status(409).json({ error: `Hash duyệt của bài ${post.post_id} đã thay đổi.` });
+      const checklistIssues = getReviewChecklistIssues(post, state.media);
+      const validation = validateSingleEffectivePost({
+        workspaceRoot: resolvedRoot,
+        post,
+        runRecord: state.runs.find((run) => run.run_id === post.run_id),
+        dataDir: resolvedDataDir,
+        mediaList: state.media
+      });
+      if (checklistIssues.length || validation.errors.length) {
+        return res.status(409).json({ error: `Bài ${post.post_id} chưa qua kiểm tra nội dung: ${[...checklistIssues, ...validation.errors].join('; ')}` });
+      }
+      const time = Date.parse(startsAt) + index * intervalMinutes * 60 * 1000;
+      const vnDate = new Date(time + 7 * 60 * 60 * 1000).toISOString().slice(0, 19);
+      const scheduledAt = `${vnDate}+07:00`;
+      const conflict = state.posts.find((other) => other.uid !== post.uid
+        && other.page_id === post.page_id
+        && other.scheduled_at
+        && !['cancelled', 'published'].includes(other.publication?.status)
+        && Math.abs(Date.parse(other.scheduled_at) - Date.parse(scheduledAt)) < 60 * 60 * 1000);
+      if (conflict) return res.status(409).json({ error: `Lịch bài ${post.post_id} xung đột với ${conflict.post_id ?? conflict.uid}.` });
+      post.scheduled_at = scheduledAt;
+      post.publication = { ...(post.publication ?? {}), status: 'scheduled', scheduled_at: scheduledAt, scheduled_by_user_at: nowVietnamIso() };
+      post.history = [...(post.history ?? []), { at: nowVietnamIso(), action: 'batch_scheduled', status: 'scheduled', note: `Người dùng xếp lịch theo lô vào ${scheduledAt} (+07:00).` }];
+      state.posts[postIndex] = post;
+      scheduledPosts.push(post);
+    }
+    await repository.saveState(state);
+    return res.json({ posts: scheduledPosts.map((post) => enrichPost(post, state.media)), scheduled_count: scheduledPosts.length });
+  }));
+
   app.get(
     '/api/calendar',
     asyncHandler(async (req, res) => {
-      const { page_id = '', v2_status = '' } = req.query;
+      const { page_id = '', v2_status = '', publication_status = '' } = req.query;
       const state = await repository.getState();
       const media = state.media ?? [];
       let posts = (state.posts ?? []).map((p) => enrichPost(p, media));
+      const metaStatus = await connectionService.getStatus();
 
       if (page_id) posts = posts.filter((p) => p.page_id === String(page_id));
       if (v2_status) posts = posts.filter((p) => p.v2_status === String(v2_status));
+      if (publication_status) posts = posts.filter((post) => {
+        const current = post.publication?.status ?? (post.scheduled_at ? 'scheduled' : 'not_scheduled');
+        return current === String(publication_status);
+      });
 
       const scheduled = posts
         .filter((p) => Boolean(p.scheduled_at))
@@ -1895,7 +2113,12 @@ export async function createApp({
 
       res.json({
         timezone: 'Asia/Ho_Chi_Minh (+07:00)',
-        auto_publish_enabled: false,
+        auto_publish_enabled: livePublishingService.enabled && schedulerWorker.enabled && metaStatus.status === 'connected',
+        overdue: posts.filter((post) => post.publication?.status === 'overdue'),
+        publication_statuses: ['not_scheduled', 'scheduled', 'publishing', 'published', 'failed', 'cancelled', 'unknown_outcome', 'overdue'].map((status) => ({
+          status,
+          count: posts.filter((post) => (post.publication?.status ?? (post.scheduled_at ? 'scheduled' : 'not_scheduled')) === status).length
+        })),
         scheduled,
         unscheduled,
         conflicts
@@ -1903,9 +2126,91 @@ export async function createApp({
     })
   );
 
-  app.get('/api/publication/status', (_req, res) => {
-    res.json(getPublicationMode());
-  });
+  app.get('/api/publication/status', asyncHandler(async (_req, res) => {
+    const metaStatus = await connectionService.getStatus();
+    const effectivePublishEnabled = livePublishingService.enabled && metaStatus.status === 'connected';
+    res.json({
+      ...getPublicationMode(),
+      live_publish_enabled: effectivePublishEnabled,
+      background_scheduler_enabled: schedulerWorker.enabled && effectivePublishEnabled,
+      network_requests_allowed: effectivePublishEnabled,
+      mode: effectivePublishEnabled ? 'live_enabled' : 'dry_run',
+      meta_status: metaStatus.status
+    });
+  }));
+
+  app.get('/api/meta/status', asyncHandler(async (_req, res) => {
+    res.json(await connectionService.getStatus());
+  }));
+
+  app.post('/api/meta/verify', asyncHandler(async (_req, res) => {
+    res.json(await connectionService.verify());
+  }));
+
+  app.get('/api/meta/oauth/start', asyncHandler(async (_req, res) => {
+    const authorizationUrl = await oauthService.createAuthorizationUrl();
+    res.json({ authorization_url: authorizationUrl });
+  }));
+
+  app.get('/api/meta/oauth/callback', asyncHandler(async (req, res) => {
+    try {
+      const result = await oauthService.handleCallback({ code: req.query.code, state: req.query.state, error: req.query.error });
+      return res.redirect(303, `/settings?meta=${encodeURIComponent(result.status)}`);
+    } catch (error) {
+      return res.redirect(303, `/settings?meta_error=${encodeURIComponent(error.message.slice(0, 180))}`);
+    }
+  }));
+
+  app.post('/api/meta/pages/:pageId/link', asyncHandler(async (req, res) => {
+    const profileId = String(req.body?.local_profile_id ?? '').trim();
+    const localPage = readAllFanpageFiles(resolvedRoot).map((file) => file.data).find((page) => page.id === profileId);
+    if (!localPage) return res.status(404).json({ error: 'Không tìm thấy hồ sơ Fanpage local để liên kết.' });
+    res.json(await connectionService.linkPage(profileId, String(req.params.pageId)));
+  }));
+
+  app.post('/api/meta/pages/:pageId/sync', asyncHandler(async (req, res) => {
+    const details = await connectionService.getPageDetails(String(req.params.pageId));
+    res.json({ page: details, synced: true, note: 'Thông tin Meta được trả về để đối chiếu; hồ sơ thương hiệu local không bị ghi đè tự động.' });
+  }));
+
+  app.post('/api/meta/disconnect', asyncHandler(async (_req, res) => {
+    res.json(await connectionService.disconnect({ revokeRemote: true }));
+  }));
+
+  app.get('/api/meta/insights/:profileId', asyncHandler(async (req, res) => {
+    const linked = await connectionService.getLinkedPageToken(String(req.params.profileId));
+    if (!linked) return res.status(409).json({ error: 'Hồ sơ Fanpage chưa được liên kết với Meta Page.' });
+    const metrics = typeof req.query.metrics === 'string' ? req.query.metrics.split(',').filter(Boolean) : undefined;
+    const insights = await insightsService.readPageInsights(linked.pageId, linked.token, {
+      metrics,
+      period: req.query.period ?? 'day',
+      since: req.query.since,
+      until: req.query.until
+    });
+    res.json({ page_id: linked.pageId, insights });
+  }));
+
+  app.get('/api/publication/live-status', asyncHandler(async (_req, res) => {
+    const status = await connectionService.getStatus();
+    const effectiveEnabled = livePublishingService.enabled && status.status === 'connected';
+    res.json({
+      publishing_enabled: effectiveEnabled,
+      scheduler_enabled: schedulerWorker.enabled && effectiveEnabled,
+      meta_status: status.status,
+      api_requests_allowed: effectiveEnabled
+    });
+  }));
+
+  app.get('/api/publication/eligibility/:uid', asyncHandler(async (req, res) => {
+    const result = await livePublishingService.getEligibility(String(req.params.uid));
+    res.json({ eligible: result.eligible, reasons: result.reasons ?? [result.reason] });
+  }));
+
+  app.post('/api/posts/:uid/publish-now', asyncHandler(async (req, res) => {
+    if (req.body?.confirm !== true) return res.status(400).json({ error: 'Cần xác nhận đăng bài tường minh.' });
+    const post = await livePublishingService.publishNow(String(req.params.uid), { confirmed: true });
+    res.json({ post: enrichPost(post, await repository.getMedia()) });
+  }));
 
   app.post(
     '/api/publication/dry-run',
@@ -1978,6 +2283,7 @@ export async function createApp({
     asyncHandler(async (_req, res) => {
       const state = await repository.getState();
       const providers = await aiExec.getProvidersHealth();
+      const metaIntegration = await connectionService.getStatus();
       res.json({
         workspace_root: resolvedRoot,
         data_dir: resolvedDataDir,
@@ -1985,9 +2291,13 @@ export async function createApp({
         host: '127.0.0.1',
         timezone: 'Asia/Ho_Chi_Minh (+07:00)',
         facebook_integration: {
-          connected: false,
-          auto_publish: false,
-          note: 'V3 hiện chỉ quản lý bản nháp, kiểm tra dry-run và lịch nội bộ; chưa kết nối Meta Graph API hoặc đăng Facebook.'
+          ...metaIntegration,
+          connected: metaIntegration.status === 'connected',
+          auto_publish: livePublishingService.enabled && metaIntegration.status === 'connected',
+          scheduler_enabled: schedulerWorker.enabled && livePublishingService.enabled && metaIntegration.status === 'connected',
+          note: metaIntegration.status === 'not_configured'
+            ? 'Chưa cấu hình Meta App. Token không được lưu trong v2-db.json; đăng bài và scheduler mặc định tắt.'
+            : `Trạng thái Meta: ${metaIntegration.status}. Live publishing=${livePublishingService.enabled ? 'enabled' : 'disabled'}, scheduler=${schedulerWorker.enabled ? 'enabled' : 'disabled'}; mỗi bài vẫn cần phê duyệt hiện hành và xác nhận tường minh khi đăng ngay.`
         },
         ai_api_mode: 'Provider Adapter (Manual Antigravity + Codex CLI theo tài khoản ChatGPT, không dùng API trả phí)',
         providers,

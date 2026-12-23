@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/app.js';
+import { computeEffectiveContentHash } from '../src/services/v1SyncService.js';
 
 const REAL_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -135,6 +136,79 @@ test('Poster PNG endpoint returns a rendered image buffer with safe response hea
     assert.match(response.headers.get('content-type') ?? '', /image\/png/);
     assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
     assert.deepEqual(Buffer.from(await response.arrayBuffer()), png);
+  } finally {
+    await new Promise((resolve) => srv.server.close(resolve));
+    fs.rmSync(sb.tmp, { recursive: true, force: true });
+  }
+});
+
+test('Poster save endpoint writes PNG to Media Library, attaches it, and invalidates an old approval', async () => {
+  const sb = makeIsolatedWorkspace();
+  const png = Buffer.alloc(24);
+  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(png);
+  png.writeUInt32BE(1080, 16);
+  png.writeUInt32BE(1080, 20);
+  const srv = await startTestServer(sb, true, { posterPngRenderer: async () => png });
+  try {
+    const state = await srv.repository.getState();
+    const post = state.posts.find((item) => item.uid === 'run-20261210-v1::post-20261210-01');
+    post.v2_status = 'approved';
+    post.approved_at = new Date().toISOString();
+    post.approved_hash = computeEffectiveContentHash(post, { workspaceRoot: sb.workspaceRoot, dataDir: sb.dataDir, mediaList: state.media });
+    await srv.repository.saveState(state);
+
+    const response = await apiJson(srv.baseUrl, '/api/poster-templates/save-png', {
+      method: 'POST',
+      body: JSON.stringify({ template_code: 'brand-general', size_code: 'square', title: 'Poster tiếng Việt', post_uid: post.uid })
+    });
+    assert.equal(response.status, 201, JSON.stringify(response.data));
+    assert.equal(response.data.media.category, 'poster');
+    assert.equal(response.data.media.rights_status, 'needs_check');
+    assert.equal(response.data.post.override_asset_id, response.data.media.id);
+    assert.equal(response.data.post.v2_status, 'revision_requested');
+    assert.equal(response.data.post.approved_hash, null);
+    assert.equal(fs.existsSync(path.join(sb.dataDir, 'uploads', response.data.media.relative_path)), true);
+  } finally {
+    await new Promise((resolve) => srv.server.close(resolve));
+    fs.rmSync(sb.tmp, { recursive: true, force: true });
+  }
+});
+
+test('Calendar bulk scheduling requires approval and a current approved hash', async () => {
+  const sb = makeIsolatedWorkspace();
+  const fanpagePath = path.join(sb.workspaceRoot, 'knowledge', 'fanpages', 'fpt-football.json');
+  const fanpage = JSON.parse(fs.readFileSync(fanpagePath, 'utf8'));
+  fanpage.status = 'active';
+  fs.writeFileSync(fanpagePath, JSON.stringify(fanpage, null, 2), 'utf8');
+  const srv = await startTestServer(sb, true);
+  try {
+    const postUid = 'run-20261210-v1::post-20261210-02';
+    const before = await srv.repository.getState();
+    const post = before.posts.find((item) => item.uid === postUid);
+    const notApproved = await apiJson(srv.baseUrl, '/api/calendar/schedule-batch', {
+      method: 'PATCH',
+      body: JSON.stringify({ uids: [postUid], starts_at: '2026-12-30T09:00:00+07:00', interval_minutes: 60 })
+    });
+    assert.equal(notApproved.status, 409);
+
+    post.v2_status = 'approved';
+    post.review_checklist = {
+      category: 'evergreen', conflict_detected: false, verified_content_matches_source: true, notes: 'Review passed',
+      items: { brand_tone: 'pass', formatting_and_footer: 'pass', asset_rights: 'pass' }
+    };
+    const attachedMedia = before.media.find((item) => item.run_id === post.run_id && item.relative_path === `${post.run_id}/${post.v1_visual.asset_path}`);
+    if (attachedMedia) attachedMedia.rights_status = 'verified';
+    post.approved_hash = computeEffectiveContentHash(post, { workspaceRoot: sb.workspaceRoot, dataDir: sb.dataDir, mediaList: before.media });
+    post.approved_at = new Date().toISOString();
+    await srv.repository.saveState(before);
+
+    const scheduled = await apiJson(srv.baseUrl, '/api/calendar/schedule-batch', {
+      method: 'PATCH',
+      body: JSON.stringify({ uids: [postUid], starts_at: '2026-12-30T09:00:00+07:00', interval_minutes: 60 })
+    });
+    assert.equal(scheduled.status, 200, JSON.stringify(scheduled.data));
+    assert.equal(scheduled.data.scheduled_count, 1);
+    assert.equal(scheduled.data.posts[0].publication.status, 'scheduled');
   } finally {
     await new Promise((resolve) => srv.server.close(resolve));
     fs.rmSync(sb.tmp, { recursive: true, force: true });
@@ -416,15 +490,20 @@ test('BackEnd V2 full integration: fanpages, tasks, V1 sync, idempotency, approv
     });
     assert.equal(evilHostStatus, 403);
 
-    // 9. Calendar reschedule & conflict detection
+    // 9. Calendar reschedule and conflict rejection
     const schedRes = await apiJson(srvObj.baseUrl, `/api/posts/${encodeURIComponent('run-20261210-v1::post-20261210-01')}/schedule`, {
+      method: 'PATCH',
+      body: JSON.stringify({ scheduled_at: '2026-12-11T09:30:00+07:00' })
+    });
+    assert.equal(schedRes.status, 200, JSON.stringify(schedRes.data));
+    const scheduleConflict = await apiJson(srvObj.baseUrl, `/api/posts/${encodeURIComponent('run-20261210-v1::post-20261210-01')}/schedule`, {
       method: 'PATCH',
       body: JSON.stringify({ scheduled_at: '2026-12-11T11:30:00+07:00' })
     });
-    assert.equal(schedRes.status, 200);
+    assert.equal(scheduleConflict.status, 409);
     const calRes = await apiJson(srvObj.baseUrl, '/api/calendar');
     assert.equal(calRes.status, 200);
-    assert.ok(calRes.data.conflicts.length >= 1);
+    assert.equal(calRes.data.conflicts.length, 0);
 
     // 10. Persistence across server restart
     await new Promise((resolve) => srvObj.server.close(resolve));

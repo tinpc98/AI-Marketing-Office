@@ -316,6 +316,16 @@ export interface PostRecord {
   v1_video_script_path: string | null;
   video_script_media: MediaItem | null;
   approved_at: string | null;
+  publication?: {
+    status: 'not_scheduled' | 'scheduled' | 'publishing' | 'published' | 'failed' | 'cancelled' | 'unknown_outcome' | 'overdue' | string;
+    facebook_post_id?: string;
+    permalink_url?: string | null;
+    published_at?: string;
+    error_code?: string;
+    error?: string;
+    attempts?: number;
+    source?: string;
+  };
   requires_rereview: boolean;
   revision_note: string | null;
   rejection_reason: string | null;
@@ -505,6 +515,7 @@ export interface DashboardData {
   posts_draft: number;
   posts_revision_requested: number;
   posts_rejected: number;
+  publication_statuses?: Array<{ status: string; count: number }>;
   media_images_count: number;
   video_scripts_count: number;
   uploaded_videos_count: number;
@@ -527,6 +538,8 @@ export interface CalendarData {
   scheduled: PostRecord[];
   unscheduled: PostRecord[];
   conflicts: CalendarConflict[];
+  publication_statuses?: Array<{ status: string; count: number }>;
+  overdue?: PostRecord[];
 }
 
 export interface AnalyticsData {
@@ -560,9 +573,45 @@ export interface SettingsData {
   facebook_integration: {
     connected: boolean;
     auto_publish: boolean;
+    scheduler_enabled?: boolean;
+    status?: string;
+    configured?: boolean;
+    configuration?: {
+      configured: boolean;
+      app_id_configured: boolean;
+      app_secret_configured: boolean;
+      redirect_uri_configured: boolean;
+      token_encryption_configured: boolean;
+      graph_api_version: string;
+      required_permissions: string[];
+      reason: string | null;
+    };
+    missing_permissions?: string[];
+    pages?: MetaPageConnection[];
     note: string;
   };
   ai_api_mode: string;
   providers?: ProviderHealth[];
   sync_logs: SyncReport[];
+}
+
+export interface MetaPageConnection {
+  page_id: string;
+  name: string;
+  category: string | null;
+  tasks: string[];
+  status: string;
+  linked_profile_id: string | null;
+}
+
+export interface MetaConnectionStatus {
+  status: string;
+  configured: boolean;
+  configuration: NonNullable<SettingsData['facebook_integration']['configuration']>;
+  user: { id: string; name: string } | null;
+  granted_permissions: string[];
+  missing_permissions: string[];
+  connected_at: string | null;
+  last_verified_at: string | null;
+  pages: MetaPageConnection[];
 }

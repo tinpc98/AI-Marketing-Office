@@ -1,6 +1,6 @@
 # AI Marketing Office V3 — Phòng Marketing AI cục bộ
 
-AI Marketing Office kế thừa pipeline bản nháp V1 và website quản lý V2.1. Dự án hỗ trợ phát triển cục bộ trên Windows và có hướng dẫn triển khai Ubuntu Server 24.04 LTS. Backend mặc định chỉ bind `127.0.0.1`; chưa có OAuth/Graph API, chưa xuất bản Facebook thật và không dùng OpenAI API trả phí. Codex CLI chỉ được chọn khi xác minh `codex login status` là ChatGPT; Manual Antigravity vẫn là đường dự phòng.
+AI Marketing Office kế thừa pipeline bản nháp V1 và website quản lý V2.1. Dự án hỗ trợ phát triển cục bộ trên Windows và có hướng dẫn triển khai Ubuntu Server 24.04 LTS. Backend mặc định chỉ bind `127.0.0.1`; Meta OAuth/Graph/Publishing có implementation và mock tests nhưng chưa kết nối Page thật, live publishing/scheduler mặc định tắt. Không dùng OpenAI API trả phí; Codex CLI chỉ được chọn khi xác minh đăng nhập ChatGPT, Manual Antigravity vẫn là đường dự phòng.
 
 ## Cấu trúc chính
 - `AGENTS.md`: Nội quy vận hành và ranh giới an toàn bắt buộc.
@@ -17,6 +17,8 @@ AI Marketing Office kế thừa pipeline bản nháp V1 và website quản lý V
 - `docs/MASTER-IMPLEMENTATION-STATUS.md`: trạng thái từng Phase, kiểm thử và blocker.
 - `docs/USER-GUIDE.md`: khởi động, quản lý page, task và duyệt nội dung.
 - `docs/META-FACEBOOK-SETUP.md`: yêu cầu Meta và các bước cần hoàn tất trước tích hợp thật.
+- `docs/CODEX-SETUP.md`: cài và kiểm tra Codex CLI chính thức trên Windows/Linux.
+- `docs/DEPLOYMENT-UBUNTU.md`: Node, Noto Sans, Chromium headless, systemd, Nginx/HTTPS, backup và restore trên Ubuntu Server 24.04 LTS.
 
 ## Đội ngũ 7 nhân viên AI
 1. **Minh — Marketing Manager** (`marketing-manager`): Điều phối run, lập `brief.md`, ghi `activity.jsonl`, tổng hợp `report.md`, chạy `check.mjs`.
@@ -79,6 +81,6 @@ npm run build --prefix FrontEnd
 node scripts/check.mjs output/<run-id>/posts.json --activity output/<run-id>/activity.jsonl
 ```
 
-Lưu ý: `scripts/check.mjs` xác thực cấu trúc, quy tắc page, nguồn, file tài nguyên và chống trùng. Lịch trong V2 là lịch nội bộ; thao tác phê duyệt cuối/đăng bài Facebook chưa được tích hợp.
+Lưu ý: `scripts/check.mjs` xác thực cấu trúc, quy tắc page, nguồn, file tài nguyên và chống trùng. Người dùng duyệt cuối trong V2; xuất bản Meta chỉ chạy sau khi cấu hình App/permissions và bật rõ cả `PUBLISHING_ENABLED` lẫn `SCHEDULER_ENABLED` nếu dùng worker.
 
 Hướng dẫn triển khai Ubuntu Server 24.04 LTS: [docs/DEPLOYMENT-UBUNTU.md](docs/DEPLOYMENT-UBUNTU.md). Cấu hình systemd/Nginx trong `deploy/` là mẫu; chưa được kích hoạt trên máy chủ.

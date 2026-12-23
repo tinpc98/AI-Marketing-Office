@@ -55,9 +55,9 @@ fc-list :lang=vi | head
 
 Các gói Noto có trong kho Ubuntu 24.04 ([fonts-noto-core](https://packages.ubuntu.com/noble/fonts-noto-core), [fonts-noto-cjk](https://packages.ubuntu.com/noble/fonts-noto-cjk)).
 
-PNG được tạo qua Chromium/Chrome headless đã cài trên **máy Backend**; không cài thêm dependency browser vào npm project. Với Chromium từ Snap, lệnh cài hiện hành là `sudo snap install chromium` ([Snapcraft Chromium](https://snapcraft.io/chromium)). Sau cài đặt, xác định executable bằng `command -v chromium` hoặc `command -v chromium-browser`, rồi đặt `CHROME_BIN` trong `/etc/ai-marketing-office/aimo.env` cho đúng đường dẫn thực tế. Thử endpoint render trên chính máy đích trước khi bật người dùng.
+PNG được tạo qua Chromium/Chrome headless đã cài trên **máy Backend**; không cài thêm dependency browser vào npm project. Với Chromium từ Snap, lệnh cài hiện hành là `sudo snap install chromium` ([Snapcraft Chromium](https://snapcraft.io/chromium)). Sau cài đặt, xác định executable bằng `command -v chromium` hoặc `command -v chromium-browser`, rồi đặt `CHROME_BIN` trong `/etc/ai-marketing-office/aimo.env` cho đúng đường dẫn thực tế. Thử endpoint render, lưu PNG vào Media Library và kiểm tra chữ tiếng Việt trên chính máy đích trước khi bật người dùng. Hiện chưa có PNG render thực nghiệm trên Ubuntu trong báo cáo.
 
-Renderer chạy dưới user không phải root và giữ sandbox Chromium mặc định. Không bật `CHROME_NO_SANDBOX=1` như cách sửa lỗi chung. Render chỉ nhận SVG do template engine tạo, chặn script/ảnh/URL ngoài và trả PNG; không lưu tệp tự động vào Kho Media.
+Renderer chạy dưới user không phải root và giữ sandbox Chromium mặc định. Không bật `CHROME_NO_SANDBOX=1` như cách sửa lỗi chung. Render chỉ nhận SVG do template engine tạo, chặn script/ảnh/URL ngoài và trả PNG. Nút lưu poster ghi file PNG vào `data/uploads/` với quyền hạn chế, sau đó thêm metadata vào Kho Media; quyền dùng asset bắt đầu ở `needs_check`.
 
 ## Múi giờ
 
@@ -81,9 +81,11 @@ sudo install -m 0640 -o root -g aimo deploy/aimo.env.example /etc/ai-marketing-o
 
 Sửa `APP_ALLOWED_HOSTS` và `APP_ALLOWED_ORIGINS` thành hostname/origin HTTPS thực tế đã được chủ dự án duyệt. Đây là allowlist chính xác, không hỗ trợ wildcard. Backend vẫn bind `127.0.0.1`; Nginx proxy chạy cùng máy. Để chạy local-only, bỏ trống hai biến này và giữ mặc định localhost.
 
-Codex CLI là tùy chọn. Provider tìm binary native `codex` trong `PATH` trên Linux và `codex.exe` trong `PATH` trên Windows, đồng thời lấy `CODEX_HOME` từ `HOME/.codex` nếu tồn tại. Cài theo [Codex CLI docs](https://developers.openai.com/codex/cli/), rồi thiết lập và xác thực account service bằng quy trình được chủ dự án chấp thuận. Không đưa token/session vào `.env`, repository, log hoặc backup. Nếu không có ChatGPT auth hợp lệ, giữ provider Manual Antigravity.
+Codex CLI là tùy chọn. Provider tìm binary native `codex` trong `PATH` trên Linux và `codex.exe` trong `PATH` trên Windows, đồng thời lấy `CODEX_HOME` từ `HOME/.codex` nếu tồn tại. Cài theo [Codex CLI docs](https://developers.openai.com/codex/cli/), rồi thiết lập và xác thực account service bằng quy trình được chủ dự án chấp thuận. Không đưa token/session vào `.env`, repository, log hoặc backup. Không sao chép Codex auth giữa user/service account; nếu không có ChatGPT auth hợp lệ, giữ provider Manual Antigravity.
 
-## systemd: Backend, preflight và backup
+Meta Adapter yêu cầu HTTPS redirect URI chính xác, Meta App ID/Secret và khóa mã hóa base64 32 byte. Tạo key trên host bằng `openssl rand -base64 32`; lưu riêng trong file environment có quyền `0640`, không trong Git hay backup. `data/meta-connections.json` chỉ giữ ciphertext; khi restore cần cung cấp đúng encryption key qua secret store riêng. Không bật Meta hoặc live publishing nếu chưa có app review, quyền Page và sự đồng ý vận hành của chủ dự án.
+
+## systemd: Backend, scheduler, preflight và backup
 
 Các unit mẫu ở `deploy/systemd/` dùng service user `aimo`. Kiểm tra lại Node path từ `command -v node` và đường dẫn cài trước khi cài unit:
 
@@ -95,7 +97,7 @@ sudo install -m 0644 deploy/systemd/ai-marketing-office-backup.timer /etc/system
 sudo systemctl daemon-reload
 ```
 
-`Restart=on-failure` tự khởi động lại process sau lỗi; `WantedBy=multi-user.target` cho phép Backend/preflight tự chạy sau khi máy khởi động. Các lệnh kích hoạt sau đây chỉ dùng khi triển khai đã được chủ dự án chấp thuận:
+Backend và Scheduler Worker chạy trong cùng Node process. `Restart=on-failure` tự khởi động lại process sau lỗi; `WantedBy=multi-user.target` cho phép service tự chạy sau khi máy khởi động. Worker chỉ hoạt động khi cả `PUBLISHING_ENABLED=true` và `SCHEDULER_ENABLED=true`; cả hai mặc định false. Preflight service dưới đây vẫn chỉ đọc/dry-run. Các lệnh kích hoạt service chỉ dùng khi chủ dự án đã duyệt triển khai:
 
 ```bash
 sudo systemctl enable --now ai-marketing-office-backend.service
@@ -104,6 +106,8 @@ sudo systemctl enable --now ai-marketing-office-backup.timer
 ```
 
 Preflight chạy mỗi phút, chỉ đọc state và ghi summary vào journal. Nó luôn giữ `mode=dry_run`, `live_publish_enabled=false`, `background_scheduler_enabled=false`, `published_count=0`, `network_requests=0`; không đăng bài, không gọi Meta và không chạy Codex.
+
+Khi worker live được chủ dự án cấu hình sau này, mỗi bài vẫn cần approval hash hiện hành, review checklist đạt, active local Page, Meta Page task `CREATE_CONTENT`/`MANAGE` và Page token hợp lệ. Lúc startup bài quá hạn chuyển `overdue`, job đang `publishing` chuyển `unknown_outcome`; không tự phát lại bài bị lỡ. Chỉ lỗi rate-limit đã nhận rõ mới có tối đa một retry trong cùng runtime. Không chạy hai Backend instance cùng ghi file JSON.
 
 Xem trạng thái và log:
 
@@ -117,7 +121,7 @@ journalctl -u ai-marketing-office-preflight.service -n 100 --no-pager
 
 ## Backup và restore
 
-`npm run backup` tạo snapshot có manifest SHA-256 cho database, upload, hồ sơ fanpage, topic/category catalogs và `output/`. Mặc định snapshot ở `data/backups/`; service timer dùng `/var/backups/ai-marketing-office`, giữ 30 bản gần nhất. File backup được tạo với quyền hạn chế theo user service.
+`npm run backup` tạo snapshot có manifest SHA-256 cho database, upload, ciphertext Meta connection, hồ sơ fanpage, topic/category catalogs và `output/`. Mặc định snapshot ở `data/backups/`; service timer dùng `/var/backups/ai-marketing-office`, giữ 30 bản gần nhất. File backup được tạo với quyền hạn chế theo user service. Encryption key Meta không được backup cùng ciphertext; phải giữ key riêng an toàn.
 
 Chạy backup thủ công:
 

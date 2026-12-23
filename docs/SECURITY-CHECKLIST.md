@@ -14,7 +14,10 @@
 
 - Không có tài khoản/user authentication cho app; chỉ phù hợp một người dùng trên máy cục bộ đáng tin cậy.
 - JSON mutex không bảo vệ nhiều process/host; không chạy nhiều backend instance.
-- Chưa có Meta credential vault, OAuth state/CSRF flow, Graph API, live publisher hoặc scheduler worker.
+- Meta OAuth/CSRF, AES-256-GCM TokenVault, Graph client, live publisher và scheduler worker có code; chỉ kiểm thử mock, chưa có Meta App/Page thật.
+- `data/meta-connections.json` chứa ciphertext; encryption key phải được quản lý riêng, backup không chứa key. Khi restore cần giữ đúng key.
+- OAuth callback yêu cầu HTTPS URI chính xác; không tạo tunnel hay public listener tự động.
+- Publishing/Scheduler mặc định tắt; một Backend process duy nhất được phép ghi repository JSON. `unknown_outcome` không tự retry.
 - Chưa có browser E2E, audit penetration test, fuzz upload hoặc kiểm tra toàn bộ MIME/decoder.
 - Chưa đo memory/performance với kho media lớn; Vite cảnh báo bundle Ant Design lớn.
 

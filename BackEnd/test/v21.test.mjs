@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/app.js';
+import { appendActivityEvent } from '../../scripts/log-activity.mjs';
 import {
   CodexCLIProvider,
   assertWithinSandboxRoot,
@@ -222,6 +223,33 @@ test('CodexCLIProvider detects not installed, not logged in, rate limit, and blo
     assert.equal(execRes.ok, false);
     assert.equal(execRes.next_status, 'rate_limited');
     assert.equal(execRes.error_code, 'RATE_LIMITED');
+
+    const permissionDeniedProvider = new CodexCLIProvider({
+      resolveCodexEntry: () => ({ executable: 'node', prefixArgs: ['codex.js'] }),
+      runProbe: async (_exe, args) => args.includes('--version')
+        ? { code: 0, stdout: 'codex-cli test', stderr: '' }
+        : { code: 0, stdout: '', stderr: 'Logged in using ChatGPT' },
+      spawnProcess: () => {
+        const fakeChild = new EventEmitter();
+        fakeChild.stdout = new EventEmitter();
+        fakeChild.stderr = new EventEmitter();
+        fakeChild.stdin = { write: () => {}, end: () => {} };
+        fakeChild.kill = () => {};
+        setImmediate(() => {
+          fakeChild.stderr.emit('data', 'Access is denied. (os error 5)');
+          fakeChild.emit('close', 1);
+        });
+        return fakeChild;
+      }
+    });
+    const permissionDeniedResult = await permissionDeniedProvider.executeJob({
+      job: { job_id: 'job-access-denied' },
+      prompt: 'Test',
+      sandboxDir: inside,
+      sandboxesRoot
+    });
+    assert.equal(permissionDeniedResult.error_code, 'CODEX_ACCESS_DENIED');
+    assert.match(permissionDeniedResult.message, /CODEX_HOME.*TEMP\/TMP/);
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -409,6 +437,17 @@ test('Execution Engine: JobQueue concurrency, cancel, restart recovery, sandbox 
         ]),
         'utf8'
       );
+      fs.writeFileSync(path.join(runDir, 'review.md'), `# Kiểm duyệt ${job.run_id}\n\nBài evergreen; footer, hotline, visual brief và quy tắc fanpage đã được kiểm tra trong test mock.\n`, 'utf8');
+      appendActivityEvent(runDir, {
+        run_id: job.run_id,
+        task_id: job.task_id,
+        staff: 'An',
+        role: 'content-reviewer',
+        execution_mode: 'mock_test',
+        summary: 'Mock test đã kiểm tra caption, footer, visual brief và checklist.',
+        status: 'completed',
+        outputs: ['posts.json', 'review.md']
+      });
       return { ok: true, next_status: 'validating', message: 'Wrote valid output' };
     }
     async cancelJob(jobId) {

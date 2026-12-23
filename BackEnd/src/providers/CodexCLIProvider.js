@@ -5,6 +5,7 @@ import { BaseAIProvider } from './BaseAIProvider.js';
 
 const RATE_LIMIT_RE = /(rate limit|429|usage limit|quota exceeded|too many requests|limit reached)/i;
 const AUTH_ERROR_RE = /(not logged in|login required|unauthorized|authentication required|please log in|sign in)/i;
+const ACCESS_DENIED_RE = /(access is denied|permission denied|os error 5|operation not permitted)/i;
 const CHATGPT_AUTH_RE = /logged\s+in\s+(?:using|with)\s+(?:a\s+)?chatgpt(?:\s+account)?/i;
 const API_KEY_AUTH_RE = /logged\s+in\s+(?:using|with)\s+(?:an?\s+)?(?:openai\s+)?api\s*key/i;
 
@@ -398,6 +399,14 @@ export class CodexCLIProvider extends BaseAIProvider {
             next_status: 'failed',
             error_code: 'CODEX_NOT_AUTHENTICATED',
             message: 'Phiên đăng nhập Codex CLI chưa hợp lệ hoặc đã hết hạn. Vui lòng chạy `codex login`.'
+          });
+        }
+        if (ACCESS_DENIED_RE.test(combined)) {
+          return finish({
+            ok: false,
+            next_status: 'failed',
+            error_code: 'CODEX_ACCESS_DENIED',
+            message: 'Codex CLI không có quyền khởi tạo app-server hoặc ghi dữ liệu tạm. Kiểm tra quyền của CODEX_HOME và TEMP/TMP trong môi trường chạy Backend.'
           });
         }
         if (code !== 0) {

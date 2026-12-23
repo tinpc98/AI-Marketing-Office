@@ -1,10 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, Button, Card, Descriptions, Skeleton, Table, Tag, Typography, message } from 'antd';
+import { Button, Card, Descriptions, Skeleton, Table, Tag, Typography, message } from 'antd';
 import { SyncOutlined } from '@ant-design/icons';
 import { api } from '../api/client';
 import type { SettingsData, SyncReport } from '../types';
 import { ContentCategoryManager } from '../components/ContentCategoryManager';
 import { PublicationDryRunPanel } from '../components/PublicationDryRunPanel';
+import { MetaConnectionPanel } from '../components/MetaConnectionPanel';
 
 interface SettingsPageProps {
   refreshSignal: number;
@@ -54,12 +55,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ refreshSignal, onDat
 
   return (
     <div className="space-y-5">
-      <Alert
-        type="warning"
-        showIcon
-        message="Tích hợp Facebook (V3): Chưa kết nối"
-        description={data.facebook_integration.note}
-      />
+      <MetaConnectionPanel />
 
       <Card
         title="Cấu hình hệ thống V3 (local)"
@@ -83,7 +79,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ refreshSignal, onDat
           <Descriptions.Item label="Múi giờ chuẩn">{data.timezone}</Descriptions.Item>
           <Descriptions.Item label="Cơ chế thực thi AI">{data.ai_api_mode}</Descriptions.Item>
           <Descriptions.Item label="Trạng thái Facebook">
-            <Tag color="default">Chưa kết nối (Giai đoạn V3)</Tag>
+            <Tag color={data.facebook_integration.connected ? 'success' : 'default'}>
+              {data.facebook_integration.status ?? (data.facebook_integration.connected ? 'connected' : 'not_connected')}
+            </Tag>
+            <div className="text-xs text-slate-500 mt-1">Live publishing: {data.facebook_integration.auto_publish ? 'được bật trong cấu hình' : 'tắt'} · Scheduler: {data.facebook_integration.scheduler_enabled ? 'được bật trong cấu hình' : 'tắt'}</div>
           </Descriptions.Item>
         </Descriptions>
       </Card>

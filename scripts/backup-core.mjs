@@ -7,6 +7,7 @@ const DEFAULT_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), 
 export const BACKUP_ITEMS = [
   'data/v2-db.json',
   'data/v2-db.json.bak',
+  'data/meta-connections.json',
   'data/uploads',
   'knowledge/fanpages',
   'knowledge/topics.json',

@@ -91,6 +91,8 @@ export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataC
   const [topicFilter, setTopicFilter] = useState('');
   const [q, setQ] = useState('');
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
+  const [livePublishingEnabled, setLivePublishingEnabled] = useState(false);
+  const [publishingUid, setPublishingUid] = useState<string | null>(null);
 
   const [detailPost, setDetailPost] = useState<PostRecord | null>(null);
   const [sourcesPost, setSourcesPost] = useState<PostRecord | null>(null);
@@ -145,6 +147,10 @@ export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataC
   useEffect(() => {
     void loadData();
   }, [loadData, refreshSignal]);
+
+  useEffect(() => {
+    api.getLivePublishingStatus().then((status) => setLivePublishingEnabled(status.publishing_enabled)).catch(() => setLivePublishingEnabled(false));
+  }, [refreshSignal]);
 
   const openMemoryDrawer = async () => {
     setMemoryOpen(true);
@@ -264,6 +270,28 @@ export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataC
     } catch (err) {
       message.error(err instanceof Error ? err.message : 'Không thể phê duyệt bài viết');
     }
+  };
+
+  const confirmPublishNow = (post: PostRecord) => {
+    Modal.confirm({
+      title: `Đăng bài ${post.post_id} lên Facebook ngay?`,
+      content: 'Ứng dụng sẽ gửi một yêu cầu xuất bản tới Meta. Nếu kết quả bị gián đoạn và chưa rõ, hệ thống sẽ khóa retry để bạn đối soát trước.',
+      okText: 'Xác nhận đăng ngay',
+      cancelText: 'Hủy',
+      onOk: async () => {
+        setPublishingUid(post.uid);
+        try {
+          const result = await api.publishNow(post.uid);
+          message.success(`Meta đã nhận bài ${post.post_id}${result.post.publication?.facebook_post_id ? ` · ID ${result.post.publication.facebook_post_id}` : ''}.`);
+          await loadData();
+          onDataChanged();
+        } catch (error) {
+          message.error(error instanceof Error ? error.message : 'Không đăng được bài');
+        } finally {
+          setPublishingUid(null);
+        }
+      }
+    });
   };
 
   const handleMarkReviewed = async (post: PostRecord) => {
@@ -512,7 +540,12 @@ export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataC
                   <div className="space-y-1">
                     <div className="text-[11px] text-slate-400">V1: {p.v1_status}</div>
                     <PostStatusTag status={p.v2_status} />
+                    <Tag color={p.publication?.status === 'published' ? 'success' : p.publication?.status === 'failed' ? 'error' : p.publication?.status === 'unknown_outcome' ? 'warning' : 'default'}>
+                      {p.publication?.status ?? (p.scheduled_at ? 'scheduled' : 'not_scheduled')}
+                    </Tag>
                     {p.blocked_reason && <div className="text-[11px] text-red-600">{p.blocked_reason}</div>}
+                    {p.publication?.error && <div className="text-[11px] text-red-600">{p.publication.error_code ? `${p.publication.error_code}: ` : ''}{p.publication.error}</div>}
+                    {p.publication?.permalink_url && <a href={p.publication.permalink_url} target="_blank" rel="noreferrer" className="text-[11px]">Mở bài Facebook</a>}
                     {p.requires_rereview && <div className="text-[11px] text-amber-600">Cần kiểm duyệt lại</div>}
                   </div>
                 )
@@ -561,6 +594,9 @@ export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataC
                         Duyệt
                       </Button>
                     </Popconfirm>
+                    {livePublishingEnabled && p.v2_status === 'approved' && !['published', 'publishing', 'unknown_outcome'].includes(p.publication?.status ?? '') && (
+                      <Button size="small" loading={publishingUid === p.uid} onClick={() => confirmPublishNow(p)}>Đăng ngay</Button>
+                    )}
                     <Button
                       size="small"
                       icon={<RollbackOutlined />}
@@ -728,6 +764,12 @@ export const ContentPage: React.FC<ContentPageProps> = ({ refreshSignal, onDataC
                 V1: {detailPost.v1_status} · <PostStatusTag status={detailPost.v2_status} />
               </Descriptions.Item>
               <Descriptions.Item label="Thời gian dự kiến (+07:00)">{detailPost.scheduled_at || 'Chưa có lịch'}</Descriptions.Item>
+              <Descriptions.Item label="Trạng thái xuất bản">
+                {detailPost.publication?.status ?? (detailPost.scheduled_at ? 'scheduled' : 'not_scheduled')}
+                {detailPost.publication?.facebook_post_id && ` · Facebook Post ID ${detailPost.publication.facebook_post_id}`}
+                {detailPost.publication?.error && <div className="text-red-600">{detailPost.publication.error_code}: {detailPost.publication.error}</div>}
+                {detailPost.publication?.permalink_url && <div><a href={detailPost.publication.permalink_url} target="_blank" rel="noreferrer">Mở bài Facebook</a></div>}
+              </Descriptions.Item>
               <Descriptions.Item label="Visual">
                 {detailPost.v1_visual?.description} ({detailPost.effective_asset_path || 'Chưa có file ảnh'})
               </Descriptions.Item>

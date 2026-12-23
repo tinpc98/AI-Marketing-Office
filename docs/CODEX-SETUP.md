@@ -1,10 +1,10 @@
 # Thiết lập Codex CLI
 
-## Trạng thái trên máy triển khai
+## Trạng thái kiểm tra
 
-Ngày 22-12-2026, đã kiểm tra `codex --version`: `codex-cli 0.179.0`. `codex login status` trả về đăng nhập qua ChatGPT khi dùng `CODEX_HOME=%USERPROFILE%\.codex`. Backend provider cũng xác nhận `auth_method=chatgpt`. Không chạy `codex exec` hoặc tạo nội dung thật trong lần kiểm tra này.
+Ngày 2026-12-23, `codex --version` trả về `codex-cli 0.179.0`; `codex login status` và backend health probe xác nhận đăng nhập ChatGPT. Một lần chạy thật đã được người dùng xác nhận qua job `JOB-20261223-001-882303f0` (task `MKT-20261223-001-882303f0`, run `run-20261223-001-882303f0`). Lệnh `codex exec` khởi chạy nhưng thoát mã 1 trước khi tạo thư mục run. CLI ghi `Access is denied` khi khởi tạo app-server và tạo alias tạm dưới `%CODEX_HOME%\tmp\arg0-windows`. Job được ghi nhận `failed` với `CODEX_EXIT_NONZERO`; không có nội dung được tạo hoặc đồng bộ. Không chạy lại vì phê duyệt chỉ cho phép đúng một lần.
 
-Codex CLI có thể dùng ChatGPT sign-in hoặc API key; provider của dự án chỉ cho phép phương thức ChatGPT và chặn API key/không xác định. Tài liệu OpenAI mô tả Codex CLI là công cụ chạy cục bộ và hỗ trợ `codex exec` cho workflow lặp lại. Tham khảo [Codex CLI docs](https://developers.openai.com/codex/cli/) và [official repository](https://github.com/openai/codex).
+Codex CLI hỗ trợ đăng nhập ChatGPT và API key; provider của dự án chỉ cho phép phương thức ChatGPT và chặn API key/không xác định. Tham khảo [Codex CLI docs](https://developers.openai.com/codex/cli/) và [official repository](https://github.com/openai/codex).
 
 ## Kiểm tra thủ công
 
@@ -29,9 +29,9 @@ Không gửi file hoặc nội dung thư mục `.codex` cho người khác. Khô
 
 ## Provider trong ứng dụng
 
-Provider dò binary native `codex.exe` qua PATH (không chạy shim `.cmd`), kiểm tra version và `codex login status`, chỉ cho chạy khi phản hồi ChatGPT rõ ràng. Tiến trình con nhận whitelist biến môi trường, dùng `--sandbox workspace-write`, workspace job riêng, timeout 20 phút và dừng process tree khi timeout/hủy.
+Provider dò binary native `codex.exe` qua PATH trên Windows và `codex` qua PATH trên Linux; không gọi shim `.cmd` hoặc hardcode đường dẫn workspace. Tiến trình con nhận whitelist biến môi trường, dùng `--sandbox workspace-write`, workspace job riêng, timeout 20 phút và dừng process tree khi timeout/hủy. `GET /api/providers` chỉ kiểm tra provider. Tạo task không chạy AI; người dùng phải chủ động xác nhận job. Giới hạn quota phụ thuộc tài khoản ChatGPT hiện tại.
 
-`GET /api/providers` chỉ kiểm tra provider. Tạo task không chạy AI; người dùng phải chủ động xác nhận job. Giới hạn quota phụ thuộc tài khoản ChatGPT hiện tại; ứng dụng không thể biết trước hạn mức còn lại và không mua thêm credits.
+Lần chạy thật nêu trên cho thấy health probe thành công chưa đảm bảo CLI con có thể khởi động trong sandbox của môi trường phát triển Windows. Job được ghi lỗi tổng quát vì provider chưa phân loại lỗi quyền ở thời điểm đó; provider hiện ánh xạ lỗi tương tự thành `CODEX_ACCESS_DENIED` và hướng dẫn kiểm tra `CODEX_HOME` cùng `TEMP/TMP`. Việc này giúp chẩn đoán rõ hơn nhưng không sửa quyền trong môi trường phát triển. Không chuyển session/auth directory giữa các user hoặc commit vào Git.
 
 ## Windows và Linux
 

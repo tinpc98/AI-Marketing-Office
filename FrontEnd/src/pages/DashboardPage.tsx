@@ -68,7 +68,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ refreshSignal }) =
         type="info"
         showIcon
         message="AI Marketing Office V3 — Số liệu nội bộ tổng hợp từ dữ liệu hiện có"
-        description="Hỗ trợ giao việc cho Trưởng phòng (Manual Antigravity / Codex CLI khi bạn xác nhận), quản lý đa Fanpage, chống trùng lặp và bộ nhớ phản hồi. Chưa kết nối Facebook hay API AI trả phí."
+        description="Hỗ trợ giao việc cho Trưởng phòng (Manual Antigravity / Codex CLI khi bạn xác nhận), quản lý đa Fanpage, chống trùng lặp và bộ nhớ phản hồi. Meta integration có code nhưng chỉ gọi API khi chủ dự án cấu hình và người dùng chủ động kết nối; Publishing mặc định tắt."
         action={
           <Space>
             <Button size="small" type="primary" icon={<MessageOutlined />} onClick={() => navigate('/dispatch')}>
@@ -162,6 +162,26 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ refreshSignal }) =
       </Row>
 
       <Row gutter={[16, 16]}>
+        {[
+          ['scheduled', 'Đã lên lịch', '#1677ff'],
+          ['published', 'Đã đăng', '#389e0d'],
+          ['failed', 'Đăng thất bại', '#cf1322'],
+          ['overdue', 'Quá hạn', '#d46b08'],
+          ['unknown_outcome', 'Chưa rõ kết quả', '#ad6800']
+        ].map(([status, label, color]) => (
+          <Col xs={12} sm={8} lg={4} key={status}>
+            <Card hoverable onClick={() => navigate('/calendar')}>
+              <Statistic
+                title={label}
+                value={data.publication_statuses?.find((item) => item.status === status)?.count ?? 0}
+                valueStyle={{ color }}
+              />
+            </Card>
+          </Col>
+        ))}
+      </Row>
+
+      <Row gutter={[16, 16]}>
         <Col xs={24} lg={14}>
           <Card
             title="Lịch nội dung sắp tới (dự kiến +07:00)"
@@ -208,7 +228,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ refreshSignal }) =
                     title: 'Trạng thái V2',
                     dataIndex: 'v2_status',
                     width: 140,
-                    render: (status) => <PostStatusTag status={status} />
+                    render: (status, post: PostRecord) => <div><PostStatusTag status={status} />{post.publication?.status && <div className="mt-1"><Tag>{post.publication.status}</Tag></div>}</div>
                   }
                 ]}
               />

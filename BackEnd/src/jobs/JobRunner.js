@@ -132,7 +132,11 @@ export class JobRunner {
       validationErrors.push(err.message);
     }
 
-    if (fs.existsSync(sandboxActivityPath)) {
+    const sandboxReviewPath = path.join(sandboxRunDir, 'review.md');
+    if (!fs.existsSync(sandboxReviewPath)) validationErrors.push('Missing required review.md; independent review must be recorded before synchronization.');
+    if (!fs.existsSync(sandboxActivityPath)) {
+      validationErrors.push('Missing required activity.jsonl; actual pipeline activity must be logged before synchronization.');
+    } else {
       const actRes = validateActivityLog(sandboxActivityPath);
       if (!actRes.ok) validationErrors.push(...actRes.errors);
     }

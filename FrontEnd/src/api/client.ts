@@ -12,6 +12,7 @@ import type {
   FanpageConfig,
   MarketingTask,
   MediaItem,
+  MetaConnectionStatus,
   PostRecord,
   PosterTemplateCatalog,
   PublicationDryRunResult,
@@ -103,6 +104,23 @@ export const api = {
     }
     return response.blob();
   },
+  savePosterPng: (payload: {
+    template_code: string;
+    size_code: string;
+    title: string;
+    body?: string;
+    kicker?: string;
+    cta?: string;
+    hotline?: string;
+    footer?: string;
+    primary_color?: string;
+    secondary_color?: string;
+    background_color?: string;
+    post_uid?: string;
+  }) => request<{ media: MediaItem; post: PostRecord | null }>('/api/poster-templates/save-png', {
+    method: 'POST',
+    body: JSON.stringify(payload)
+  }),
   getProviders: () => request<{ providers: ProviderHealth[] }>('/api/providers'),
   getJobs: () => request<{ jobs: ExecutionJob[]; active_job_id: string | null }>('/api/jobs'),
   confirmJob: (id: string) => request<{ job: ExecutionJob }>(`/api/jobs/${encodeURIComponent(id)}/confirm`, { method: 'POST' }),
@@ -302,18 +320,37 @@ export const api = {
     }),
   getMediaFileUrl: (id: string, download = false) =>
     `/api/media/${encodeURIComponent(id)}/file${download ? '?download=1' : ''}`,
-  getCalendar: (params?: { page_id?: string; v2_status?: string }) => {
+  getCalendar: (params?: { page_id?: string; v2_status?: string; publication_status?: string }) => {
     const sp = new URLSearchParams();
     if (params?.page_id) sp.set('page_id', params.page_id);
     if (params?.v2_status) sp.set('v2_status', params.v2_status);
+    if (params?.publication_status) sp.set('publication_status', params.publication_status);
     const qs = sp.toString();
     return request<CalendarData>(`/api/calendar${qs ? `?${qs}` : ''}`);
   },
+  schedulePostsBatch: (uids: string[], startsAt: string, intervalMinutes = 60) => request<{ posts: PostRecord[]; scheduled_count: number }>('/api/calendar/schedule-batch', {
+    method: 'PATCH',
+    body: JSON.stringify({ uids, starts_at: startsAt, interval_minutes: intervalMinutes })
+  }),
   getAnalytics: () => request<AnalyticsData>('/api/analytics'),
   getPublicationStatus: () => request<PublicationMode>('/api/publication/status'),
+  getLivePublishingStatus: () => request<{ publishing_enabled: boolean; scheduler_enabled: boolean; meta_status: string; api_requests_allowed: boolean }>('/api/publication/live-status'),
+  publishNow: (uid: string) => request<{ post: PostRecord }>(`/api/posts/${encodeURIComponent(uid)}/publish-now`, {
+    method: 'POST',
+    body: JSON.stringify({ confirm: true })
+  }),
   dryRunPublication: (uids?: string[]) => request<PublicationDryRunResult>('/api/publication/dry-run', {
     method: 'POST',
     body: JSON.stringify(uids ? { uids } : {})
   }),
-  getSettings: () => request<SettingsData>('/api/settings')
+  getSettings: () => request<SettingsData>('/api/settings'),
+  getMetaStatus: () => request<MetaConnectionStatus>('/api/meta/status'),
+  startMetaOAuth: () => request<{ authorization_url: string }>('/api/meta/oauth/start'),
+  verifyMeta: () => request<MetaConnectionStatus>('/api/meta/verify', { method: 'POST' }),
+  linkMetaPage: (pageId: string, localProfileId: string) => request<MetaConnectionStatus>(`/api/meta/pages/${encodeURIComponent(pageId)}/link`, {
+    method: 'POST',
+    body: JSON.stringify({ local_profile_id: localProfileId })
+  }),
+  syncMetaPage: (pageId: string) => request<{ page: Record<string, unknown>; synced: boolean; note: string }>(`/api/meta/pages/${encodeURIComponent(pageId)}/sync`, { method: 'POST' }),
+  disconnectMeta: () => request<{ connected: boolean; remote_revoked: boolean; revoke_error: string | null }>('/api/meta/disconnect', { method: 'POST' })
 };

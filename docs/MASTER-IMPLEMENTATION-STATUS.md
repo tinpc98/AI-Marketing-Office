@@ -1,45 +1,53 @@
 # Trạng thái triển khai AI Marketing Office V3.0
 
-Cập nhật lần cuối: 2026-12-23 (Asia/Ho_Chi_Minh)
+Cập nhật lần cuối: 2026-12-23 (Asia/Ho_Chi_Minh). Nền code trước đợt này là commit `cb9a4fb` trên nhánh local `main`.
 
-## Checkpoint ban đầu
+## Tóm tắt nghiệm thu
 
-- Nền tảng tại `HEAD`: V2 foundation (`0fe641d`). Working tree đã có thay đổi V2.1 đáng kể trước khi bắt đầu lượt này; các thay đổi đó được giữ lại và kiểm tra trước khi tạo checkpoint.
-- V1 validator: 13/13 test PASS.
-- Backend: 4/4 test PASS.
-- Frontend: ESLint PASS; TypeScript và production build PASS. Vite cảnh báo chunk Ant Design trên 500 kB.
-- Dữ liệu vận hành: `data/v2-db.json` có sẵn, 1 hồ sơ fanpage trong repo, 1 run V1 trong `output/`.
-- Codex CLI, phương thức đăng nhập, Meta credentials và quyền Page chưa được xác minh.
-- Không có Facebook thật được kết nối; không chạy provider AI thật hoặc xuất bản bài.
+- Đã bổ sung luồng Meta OAuth/TokenVault/Graph client, publishing service, scheduler, UI kết nối Meta, lịch lô, trạng thái xuất bản và Poster Studio lưu PNG vào Media Library. Các đường đi này được kiểm tra tự động với mock; Meta và Chromium thật chưa được nối/chạy.
+- Kiểm tra Windows: `npm test` 48/48, lint PASS, TypeScript/Vite build PASS. Chunk lớn nhất 510.05 kB minified vẫn vượt cảnh báo 500 kB.
+- Một lần chạy Codex CLI thật được người dùng duyệt đã thất bại trước khi app-server khởi động do `Access is denied` dưới `%CODEX_HOME%\tmp\arg0-windows`. Không có bài hoặc output run; không thử lần hai.
+- Không kết nối Meta, không phê duyệt/xuất bản Facebook và không triển khai Internet.
 
-## Trạng thái Phase
+## Trạng thái theo giai đoạn
 
 | Phase | Trạng thái | Ghi chú |
 |---|---|---|
-| 00 — Rà soát và bảo toàn | PASS | Backup vận hành/thương hiệu/run V1 được tạo; baseline và diff được rà soát; checkpoint V2.1 là `38d7532`. |
-| 01 — Sửa lỗi nền tảng | PASS | Checklist duyệt đơn/hàng loạt, task validation, sync partial/cancelled, snapshot SHA-256 gồm byte media, reschedule invalidation, ghi JSON tuần tự + backup, local Host/Origin/path/upload checks, hotline migration và hồi quy đã triển khai. |
-| 02 — AI execution engine | PARTIAL | Codex CLI 0.179.0 được tìm theo PATH, `codex login status` xác nhận ChatGPT; môi trường tiến trình được lọc, timeout/cancel/queue/recovery có kiểm thử. Chưa chạy tác vụ Codex thật nên chưa xác nhận output AI thực tế hoặc quota. |
-| 03 — Quản lý đa Fanpage | PARTIAL | CRUD/import/export/brand separation và batch đã có; catalog nhóm nội dung động được tích hợp vào Settings, task, prompt và validator. Browser smoke test chưa chạy. |
-| 04 — Meta Graph API | PARTIAL | Mock Graph Client test-only phân biệt connection/permission/token/rate limit/ambiguous timeout và idempotency. OAuth/Token Vault/live Graph còn BLOCKED do chưa có Meta App, credentials hay quyền Page. |
-| 05 — Xuất bản Facebook | PARTIAL | Endpoint/UI dry-run kiểm tra bài đến hạn, hash/checklist và không ghi trạng thái; live publish luôn tắt, network request bằng 0. Xuất bản thật BLOCKED do chưa kết nối Meta và chưa có xác nhận riêng. |
-| 06 — Scheduler | PARTIAL | Có manual scan và systemd-capable preflight worker chỉ đọc, chạy dry-run và không gọi mạng/đăng bài. Không có missed-post recovery hoặc live publication worker. |
-| 07 — Sản xuất content hàng loạt | PARTIAL | Batch giới hạn, chủ đề riêng theo page, category code tùy chỉnh, dedup và feedback memory đã có; chưa chạy batch qua AI thật. |
-| 08 — Thiết kế ảnh/video | PARTIAL | Poster Template Studio có SVG và API render PNG qua Chromium/Chrome headless cùng 10 mẫu × 4 kích thước. Chưa kiểm thử Chromium/font trên Linux thật; chưa render video hoặc tự lưu asset vào Kho Media. |
-| 09 — Thống kê và UI/UX | PARTIAL | Dashboard, lịch và analytics hiện có; số liệu Meta thật phụ thuộc Phase 04. |
-| 10 — Kiểm thử và nghiệm thu | PARTIAL | Backend 17/17, deployment 4/4, V1 14/14, Frontend lint/build PASS trên Windows; Ubuntu E2E chưa chạy vì WSL chưa có distro cài đặt. Facebook thật chưa được kết nối. |
+| 00 — Rà soát và bảo toàn | PASS | Đợt làm việc bắt đầu trên V3 foundation `cb9a4fb`; các dữ liệu vận hành và nội dung cũ được giữ nguyên. |
+| 01 — Sửa lỗi nền tảng | PASS | Các kiểm tra V1, repository recovery, path/upload checks, task validation và lịch duyệt hiện có vẫn PASS trong suite. |
+| 02 — AI execution engine | PARTIAL | Health probe xác nhận Codex CLI 0.179.0/ChatGPT. Một lệnh thật đã được thử, nhưng CLI thoát trước khi tạo run do quyền truy cập thư mục tạm; chưa xác nhận nội dung AI hoặc đồng bộ Kho Content. Job: `JOB-20261223-001-882303f0`. |
+| 03 — Quản lý đa Fanpage | PARTIAL | CRUD/import/export, tách thương hiệu, catalog nhóm nội dung và batch còn hoạt động; lint/build PASS. Browser smoke test chưa chạy. |
+| 04 — Meta Graph API | PARTIAL | Có OAuth state, token mã hóa AES-256-GCM, quản lý kết nối/Page, permission, sync và insights service. Test dùng Graph mock; Meta App/credentials/Page thật và OAuth HTTPS callback chưa cấu hình. |
+| 05 — Xuất bản Facebook | PARTIAL | Có text/photo/multi-photo/link service, approval hash, review/page permission gates, atomic claim và trạng thái unknown không retry. Mặc định live publish tắt. Chưa gọi Graph thật; không có xác nhận xuất bản thật. |
+| 06 — Scheduler | PARTIAL | Có worker, lịch lô, chống claim trùng, recovery qua restart, overdue và retry một lần khi Meta trả rate-limit rõ ràng. Unit systemd là mẫu; chưa chạy worker trên Ubuntu hoặc với Meta thật. |
+| 07 — Sản xuất content hàng loạt | PARTIAL | Batch, topic theo Page, custom category, dedup và feedback memory có sẵn. Lần Codex thật thất bại nên không xác nhận được một bài AI mới. |
+| 08 — Thiết kế ảnh/video | PARTIAL | Poster Studio có 10 mẫu × 4 kích thước, font stack có fallback, SVG safety checks, PNG save/download và attach vào bài; quyền logo mặc định cần kiểm tra. API test dùng renderer giả. Chưa kiểm tra Chromium hoặc font tiếng Việt thực trên Ubuntu; chưa có video render. |
+| 09 — Thống kê và UI/UX | PARTIAL | Dashboard/Kho Content/Lịch hiển thị trạng thái xuất bản, overdue và batch scheduling; insights service có allowlist. Chưa có số liệu Meta thật hoặc browser E2E. |
+| 10 — Kiểm thử và nghiệm thu | PARTIAL | Windows: V1 14/14, Backend 30/30, deployment 4/4, lint và build PASS. Linux, Ubuntu systemd, Chromium thật, Facebook thật và Internet deployment chưa kiểm thử. |
 
-## Nhật ký checkpoint
+## Báo cáo kiểm thử
 
-- Baseline được chạy ngày 2026-12-22; xem kết quả ở checkpoint ban đầu phía trên.
-- Không thay đổi hồ sơ thương hiệu hoặc nội dung cũ trước khi tạo backup.
-- Checkpoint V2.1 `38d7532` giữ nguyên trạng thái đã có trước khi làm V3.
-- Phase 02/03/05/06/08/10: Backend 17/17, deployment 4/4, V1 validator 14/14 PASS; Frontend ESLint, TypeScript và production build PASS. Kiểm thử bao gồm PNG API với renderer giả, SVG validation, Codex PATH/HOME đa nền tảng, backup/restore hash và allowlist reverse proxy. Chunk lớn nhất 509.11 kB (165.02 kB gzip), vẫn còn cảnh báo 500 kB.
-- Codex CLI 0.179.0 / ChatGPT được xác minh; không chạy `codex exec` thật. Meta mock chạy trong test, không gọi mạng. Publication dry-run trả 0 network requests và không sửa bài.
-- Browser E2E và PNG render thực không chạy: `node_repl`/Playwright/Puppeteer/Chromium không có trong phiên; WSL báo chưa cài Linux distro. API route được kiểm thử với renderer giả và helper được kiểm thử phần validation.
-- Mỗi Phase cần cập nhật trạng thái, thay đổi và kết quả kiểm thử thực tế tại đây.
+Chi tiết lệnh và giới hạn kiểm thử ở [TEST-REPORT.md](TEST-REPORT.md). Cấu hình Codex và lỗi lần chạy thật ở [CODEX-SETUP.md](CODEX-SETUP.md). Hướng dẫn Ubuntu ở [DEPLOYMENT-UBUNTU.md](DEPLOYMENT-UBUNTU.md).
 
-## Việc tiếp theo
+## Phân loại kết quả
 
-1. Có thể bổ sung browser test harness cục bộ nếu người dùng muốn cài công cụ; hiện chưa cài browser automation dependency.
-2. Xác nhận PNG render bằng Chromium/font trên Ubuntu thật; bổ sung render video và pagination/performance cho dữ liệu lớn. Poster vẫn chưa tự lưu vào Kho Media.
-3. Giữ Meta OAuth/live publish/insights ở trạng thái chưa triển khai đến khi có quyền và xác nhận; preflight scheduler chỉ đọc/dry-run.
+### A. Đã kiểm chứng
+
+- Bộ test tự động Windows: 48/48 PASS; lint và production build PASS.
+- Các đường đi Meta/scheduler/poster đã kiểm thử bằng mock hoặc renderer giả.
+- Kiểm tra Codex CLI version/login status trên Windows; lần `codex exec` thật có log lỗi và trạng thái job rõ ràng.
+
+### B. Code/config đã có, chưa xác minh tích hợp thật
+
+- Meta OAuth, mã hóa token, Page sync/link, Graph publishing và insights.
+- Scheduler/service mẫu, Nginx/HTTPS mẫu, Ubuntu backup/restore, Chromium headless và font fallback.
+- UI kết nối Meta, review gate, lịch lô, publication status, PNG Media Library.
+
+### C. Chưa triển khai hoặc chưa kiểm chứng
+
+- Job AI thật thành công và đồng bộ nội dung vào Kho Content.
+- Meta App, OAuth callback trên HTTPS, Page thật, token permissions, Facebook live publishing và insights thật.
+- Ubuntu 24.04 E2E, systemd thực tế, Chromium PNG render và font tiếng Việt thực.
+- Nginx/HTTPS Internet deployment.
+
+Các hạn chế này cần môi trường/quyền tương ứng và không được tính là PASS. Không chạy lại Codex vì phê duyệt hiện tại chỉ cho phép đúng một lần; mọi lần chạy tiếp theo cần được chủ dự án yêu cầu riêng.

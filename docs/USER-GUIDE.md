@@ -13,16 +13,31 @@ Chạy `node scripts/start-v2.mjs`, sau đó mở `http://127.0.0.1:5173`. Khôn
 ## Tạo task và review
 
 1. Chọn page, topic, nhóm nội dung tùy chọn, số lượng, thời gian và format.
-2. Tạo task chỉ tạo prompt và job pending. Muốn chạy provider cần xác nhận job.
-3. Sau khi nhập kết quả, mở Kho bài viết. Kiểm tra nguồn, thông tin thời sự, checklist, quyền sử dụng media và caption.
-4. Sửa caption/asset sẽ làm mất hiệu lực approval cũ. Bài mới bắt đầu ở draft; quyết định duyệt cuối thuộc về người dùng.
-5. Lịch nội bộ chỉ lưu thời gian dự kiến. Chưa có chức năng đăng bài Facebook thật hoặc tự chạy scheduler.
+2. Chọn Codex CLI (ChatGPT) nếu health cho biết đã đăng nhập ChatGPT. Tạo task chỉ tạo prompt và job chờ; người dùng bấm xác nhận để chạy provider.
+3. Khi job hoàn tất, Backend yêu cầu `posts.json`, `activity.jsonl` hợp lệ và `review.md` trước khi đồng bộ vào Kho Content. Bài mới vẫn `draft`/`ready_for_review`, không tự phê duyệt.
+4. Trong Kho Content, kiểm tra caption, nguồn, checklist và quyền media. Sửa caption/poster sẽ hủy approval hash cũ.
+5. Bài đủ điều kiện có thể được người dùng phê duyệt trong V2. Lịch đơn hoặc hàng loạt chỉ chấp nhận bài `approved`, hash còn khớp và checklist đạt.
 
-## Tạo poster SVG
+## Meta và xuất bản
+
+- Vào Cài đặt → Kết nối Meta để kiểm tra cấu hình, bắt đầu OAuth, xác minh token/quyền, liên kết Meta Page với hồ sơ local, đối chiếu thông tin Page hoặc ngắt kết nối.
+- `PUBLISHING_ENABLED=false` và `SCHEDULER_ENABLED=false` mặc định. Chưa bật live publish cho tới khi chủ dự án cấu hình App/permissions và chọn rõ chế độ vận hành.
+- Khi Publishing được bật, Kho Content hiện nút “Đăng ngay” cho bài đã duyệt. Hộp xác nhận gửi đúng một yêu cầu. Sau đăng, xem trạng thái, Facebook Post ID/lỗi và mở permalink nếu Meta trả về.
+- Lịch chạy theo Asia/Ho_Chi_Minh (+07:00). Scheduler chỉ xét bài đến hạn mới sau khi backend khởi động; bài đã quá hạn khi restart cần được đổi lịch hoặc đăng bù có xác nhận. Timeout POST đưa bài về `unknown_outcome`; đối soát trên Meta trước khi thao tác lại.
+- Scheduler chỉ tự retry tối đa một lần khi Meta xác định rate limit an toàn. Lỗi khác cần xử lý thủ công. Preflight service vẫn là dry-run riêng.
+
+## Tạo poster
 
 - Mở Kho Media và dùng Poster Template Studio để chọn một trong 10 bố cục cùng kích thước vuông, dọc, story hoặc ngang.
-- Nhập tiêu đề, nội dung và màu; chỉ điền CTA/hotline đã xác minh. Hệ thống báo lỗi nếu chữ quá dài để bố cục hiển thị đầy đủ.
-- Tạo preview rồi tải SVG thủ công; nút PNG dùng Chromium/Chrome cài trên máy Backend. Poster chỉ có vector, chữ và màu; logo/ảnh cần được ghép riêng sau khi xác minh quyền sử dụng. Tệp tải xuống chưa tự được thêm vào Kho Media.
+- Chọn hồ sơ local và topic để lấy màu đã xác minh, hotline đã xác minh, footer đúng scope. Logo không được chèn nếu chưa có file và quyền được xác nhận.
+- Tạo preview; tải SVG hoặc PNG, hoặc lưu PNG trực tiếp vào Kho Media. Khi chọn bài trong form, PNG được gắn vào bài và hash duyệt cũ sẽ mất hiệu lực nếu bài đã duyệt.
+- Asset mới mặc định `needs_check`. Mở thông tin asset để xác minh quyền sử dụng trước khi duyệt lại. PNG cần Chromium/Chrome headless và font Noto Sans/Unicode trên Backend; chưa xác nhận render thật trên Ubuntu trong môi trường này.
+
+## Lịch và Dashboard
+
+- Lịch lọc được Fanpage, trạng thái duyệt V2 và trạng thái xuất bản; xem hôm nay/ngày mai, bài quá hạn và xung đột cùng Fanpage.
+- Có thể kéo thả hoặc đổi giờ từng bài. “Lên lịch hàng loạt” xếp các bài đã chọn cách nhau tối thiểu 60 phút; Backend kiểm tra lại approval, hash và nội dung nguyên tử trước khi lưu.
+- Dashboard tách số bài chờ duyệt/đã duyệt khỏi đã lên lịch, đã đăng, thất bại, quá hạn và chưa rõ kết quả.
 
 ## Backup
 

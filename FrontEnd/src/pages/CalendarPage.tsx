@@ -5,9 +5,11 @@ import {
   Button,
   Calendar,
   Card,
+  Checkbox,
   DatePicker,
   Drawer,
   Empty,
+  InputNumber,
   Modal,
   Segmented,
   Select,
@@ -32,14 +34,20 @@ export const CalendarPage: React.FC<CalendarPageProps> = ({ refreshSignal, onDat
   const [fanpages, setFanpages] = useState<FanpageConfig[]>([]);
   const [loading, setLoading] = useState(true);
   const [viewMode, setViewMode] = useState<'month' | 'week' | 'day'>('month');
-  const [cursorDate, setCursorDate] = useState<Dayjs>(dayjs('2026-12-11'));
+  const [cursorDate, setCursorDate] = useState<Dayjs>(dayjs(new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date())));
   const [pageFilter, setPageFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [publicationStatusFilter, setPublicationStatusFilter] = useState('');
   const [dragPostUid, setDragPostUid] = useState<string | null>(null);
 
   const [previewPost, setPreviewPost] = useState<PostRecord | null>(null);
   const [reschedulePost, setReschedulePost] = useState<PostRecord | null>(null);
   const [newTime, setNewTime] = useState<Dayjs | null>(null);
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [batchUids, setBatchUids] = useState<string[]>([]);
+  const [batchStart, setBatchStart] = useState<Dayjs | null>(null);
+  const [batchInterval, setBatchInterval] = useState(60);
+  const [batchLoading, setBatchLoading] = useState(false);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -47,7 +55,8 @@ export const CalendarPage: React.FC<CalendarPageProps> = ({ refreshSignal, onDat
       const [cRes, fpRes] = await Promise.all([
         api.getCalendar({
           page_id: pageFilter || undefined,
-          v2_status: statusFilter || undefined
+          v2_status: statusFilter || undefined,
+          publication_status: publicationStatusFilter || undefined
         }),
         api.getFanpages()
       ]);
@@ -62,7 +71,7 @@ export const CalendarPage: React.FC<CalendarPageProps> = ({ refreshSignal, onDat
     } finally {
       setLoading(false);
     }
-  }, [pageFilter, statusFilter]);
+  }, [pageFilter, statusFilter, publicationStatusFilter]);
 
   useEffect(() => {
     void loadData();
@@ -95,12 +104,35 @@ export const CalendarPage: React.FC<CalendarPageProps> = ({ refreshSignal, onDat
     }
   };
 
+  const handleBatchSchedule = async () => {
+    if (!batchStart || batchUids.length === 0) return;
+    setBatchLoading(true);
+    try {
+      const startsAt = `${batchStart.format('YYYY-MM-DDTHH:mm:ss')}+07:00`;
+      const result = await api.schedulePostsBatch(batchUids, startsAt, batchInterval);
+      message.success(`Đã xếp lịch ${result.scheduled_count} bài; mỗi bài cách nhau ${batchInterval} phút.`);
+      setBatchOpen(false);
+      setBatchUids([]);
+      await loadData();
+      onDataChanged();
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : 'Không xếp lịch hàng loạt được');
+    } finally {
+      setBatchLoading(false);
+    }
+  };
+
   const scheduled = calData?.scheduled ?? [];
   const unscheduled = calData?.unscheduled ?? [];
   const conflicts = calData?.conflicts ?? [];
 
   const postsByDate = (dateStr: string) =>
     scheduled.filter((p) => (p.scheduled_at ?? '').startsWith(dateStr));
+
+  const todayVn = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
+  const tomorrowVnDate = new Date(`${todayVn}T00:00:00Z`);
+  tomorrowVnDate.setUTCDate(tomorrowVnDate.getUTCDate() + 1);
+  const tomorrowVn = tomorrowVnDate.toISOString().slice(0, 10);
 
   const weekDays = Array.from({ length: 7 }, (_, i) => cursorDate.startOf('week').add(i, 'day'));
 
@@ -109,9 +141,18 @@ export const CalendarPage: React.FC<CalendarPageProps> = ({ refreshSignal, onDat
       <Alert
         type="info"
         showIcon
-        message="Lịch nội dung dự kiến theo múi giờ Asia/Ho_Chi_Minh (+07:00) — Chưa bật tự động đăng Facebook"
-        description="Đây là lịch lập kế hoạch biên tập nội dung trên V2. Kéo thả thẻ bài sang ngày khác hoặc bấm vào bài để thay đổi thời gian dự kiến."
+        message={`Lịch đăng theo Asia/Ho_Chi_Minh (+07:00) · Hôm nay ${postsByDate(todayVn).length} · Ngày mai ${postsByDate(tomorrowVn).length} · ${calData?.auto_publish_enabled ? 'Scheduler live đang bật' : 'Live publish / scheduler đang tắt'}`}
+        description="Lịch đến hạn chỉ xuất bản khi bài được duyệt, snapshot còn khớp và Meta Page có quyền. Bài quá hạn sau restart cần được xử lý thủ công; không tự đăng bù hàng loạt."
       />
+
+      {(calData?.overdue?.length ?? 0) > 0 && (
+        <Alert
+          type="warning"
+          showIcon
+          message={`Có ${calData?.overdue?.length} bài quá hạn cần xử lý`}
+          description={(calData?.overdue ?? []).map((post) => <div key={post.uid}>{post.post_id} · {post.page_id} · {post.scheduled_at}</div>)}
+        />
+      )}
 
       {conflicts.length > 0 && (
         <Alert
@@ -140,7 +181,7 @@ export const CalendarPage: React.FC<CalendarPageProps> = ({ refreshSignal, onDat
             />
             <Select
               allowClear
-              placeholder="Lọc trạng thái"
+              placeholder="Trạng thái V2"
               style={{ width: 170 }}
               value={statusFilter || undefined}
               onChange={(v) => setStatusFilter(v ?? '')}
@@ -150,6 +191,23 @@ export const CalendarPage: React.FC<CalendarPageProps> = ({ refreshSignal, onDat
                 { value: 'approved', label: 'Đã duyệt (V2)' },
                 { value: 'revision_requested', label: 'Cần sửa lại' },
                 { value: 'blocked', label: 'Bị chặn' }
+              ]}
+            />
+            <Select
+              allowClear
+              placeholder="Trạng thái xuất bản"
+              style={{ width: 190 }}
+              value={publicationStatusFilter || undefined}
+              onChange={(v) => setPublicationStatusFilter(v ?? '')}
+              options={[
+                { value: 'not_scheduled', label: 'Chưa lên lịch' },
+                { value: 'scheduled', label: 'Đã lên lịch' },
+                { value: 'publishing', label: 'Đang đăng' },
+                { value: 'published', label: 'Đã đăng' },
+                { value: 'failed', label: 'Đăng thất bại' },
+                { value: 'cancelled', label: 'Đã hủy lịch' },
+                { value: 'unknown_outcome', label: 'Chưa rõ kết quả' },
+                { value: 'overdue', label: 'Quá hạn' }
               ]}
             />
             <DatePicker value={cursorDate} onChange={(d) => d && setCursorDate(d)} allowClear={false} />
@@ -198,6 +256,7 @@ export const CalendarPage: React.FC<CalendarPageProps> = ({ refreshSignal, onDat
                     >
                       <Badge status={p.v2_status === 'approved' ? 'success' : p.v2_status === 'blocked' ? 'error' : 'processing'} />{' '}
                       {p.scheduled_at?.slice(11, 16)} · {p.post_id}
+                      <div className="text-[10px] text-slate-500">{p.publication?.status ?? 'scheduled'}</div>
                     </div>
                   ))}
                 </div>
@@ -244,6 +303,7 @@ export const CalendarPage: React.FC<CalendarPageProps> = ({ refreshSignal, onDat
                           <div className="text-xs font-medium truncate">{p.post_id}</div>
                           <div className="mt-1">
                             <PostStatusTag status={p.v2_status} />
+                            {p.publication?.status && <Tag className="ml-1">{p.publication.status}</Tag>}
                           </div>
                         </Card>
                       ))
@@ -267,6 +327,7 @@ export const CalendarPage: React.FC<CalendarPageProps> = ({ refreshSignal, onDat
                       <strong>{p.post_id}</strong>
                       <Tag>{p.page_id}</Tag>
                       <PostStatusTag status={p.v2_status} />
+                      {p.publication?.status && <Tag>{p.publication.status}</Tag>}
                     </Space>
                     <Space>
                       <Button size="small" onClick={() => setPreviewPost(p)}>
@@ -295,7 +356,10 @@ export const CalendarPage: React.FC<CalendarPageProps> = ({ refreshSignal, onDat
         )}
       </Card>
 
-      <Card title={`Bài chưa có lịch (${unscheduled.length})`}>
+      <Card
+        title={`Bài chưa có lịch (${unscheduled.length})`}
+        extra={<Button disabled={batchUids.length === 0} onClick={() => { setBatchStart(cursorDate.hour(9).minute(0).second(0)); setBatchOpen(true); }}>Lên lịch hàng loạt ({batchUids.length})</Button>}
+      >
         {unscheduled.length === 0 ? (
           <Empty description="Tất cả bài viết đều đã được gán thời gian dự kiến." />
         ) : (
@@ -308,6 +372,12 @@ export const CalendarPage: React.FC<CalendarPageProps> = ({ refreshSignal, onDat
                 onDragStart={() => setDragPostUid(p.uid)}
                 className="w-72 cursor-grab"
               >
+                <Checkbox
+                  className="mb-2"
+                  checked={batchUids.includes(p.uid)}
+                  onClick={(event) => event.stopPropagation()}
+                  onChange={(event) => setBatchUids((current) => event.target.checked ? [...current, p.uid] : current.filter((uid) => uid !== p.uid))}
+                >Chọn lên lịch lô</Checkbox>
                 <div className="flex items-center justify-between">
                   <span className="font-mono text-xs font-semibold">{p.post_id}</span>
                   <PostStatusTag status={p.v2_status} />
@@ -330,6 +400,21 @@ export const CalendarPage: React.FC<CalendarPageProps> = ({ refreshSignal, onDat
           </div>
         )}
       </Card>
+
+      <Modal
+        open={batchOpen}
+        title="Lên lịch hàng loạt (+07:00)"
+        onCancel={() => setBatchOpen(false)}
+        onOk={() => void handleBatchSchedule()}
+        okText="Xếp lịch"
+        confirmLoading={batchLoading}
+      >
+        <div className="space-y-3">
+          <Typography.Paragraph>Đã chọn {batchUids.length} bài. Tất cả phải được duyệt, hash còn khớp và vượt kiểm tra nội dung. Lịch xung đột sẽ bị từ chối; không có bài nào được tự phê duyệt.</Typography.Paragraph>
+          <DatePicker showTime format="YYYY-MM-DD HH:mm:ss" style={{ width: '100%' }} value={batchStart} onChange={setBatchStart} />
+          <div className="flex items-center gap-2"><span>Khoảng cách (phút):</span><InputNumber min={60} max={1440} step={30} value={batchInterval} onChange={(value) => setBatchInterval(Number(value ?? 60))} /></div>
+        </div>
+      </Modal>
 
       <Drawer
         width={620}

@@ -1,0 +1,123 @@
+import crypto from 'node:crypto';
+
+export const REQUIRED_META_PERMISSIONS = [
+  'pages_show_list',
+  'pages_read_engagement',
+  'pages_read_user_content',
+  'pages_manage_posts',
+  'read_insights'
+];
+
+function expiryFromResponse(response, fallbackMs = 60 * 60 * 1000) {
+  const seconds = Number(response?.expires_in);
+  return new Date(Date.now() + (Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : fallbackMs)).toISOString();
+}
+
+export class MetaOAuthService {
+  constructor({ graphClient, repository, pageService, tokenVault, config = {} } = {}) {
+    this.graphClient = graphClient;
+    this.repository = repository;
+    this.pageService = pageService;
+    this.tokenVault = tokenVault;
+    this.config = {
+      appId: config.appId ?? process.env.META_APP_ID ?? '',
+      appSecret: config.appSecret ?? process.env.META_APP_SECRET ?? '',
+      redirectUri: config.redirectUri ?? process.env.META_REDIRECT_URI ?? '',
+      graphVersion: config.graphVersion ?? process.env.META_GRAPH_API_VERSION ?? 'v27.0',
+      scopes: config.scopes ?? REQUIRED_META_PERMISSIONS
+    };
+  }
+
+  configurationStatus() {
+    let redirectValid = false;
+    try {
+      const uri = new URL(this.config.redirectUri);
+      redirectValid = uri.protocol === 'https:' && !uri.username && !uri.password && !uri.hash;
+    } catch {
+      redirectValid = false;
+    }
+    const appIdConfigured = Boolean(String(this.config.appId).trim());
+    const appSecretConfigured = Boolean(String(this.config.appSecret).trim());
+    const encryptionConfigured = this.tokenVault?.configured === true;
+    const configured = appIdConfigured && appSecretConfigured && redirectValid && encryptionConfigured;
+    return {
+      configured,
+      app_id_configured: appIdConfigured,
+      app_secret_configured: appSecretConfigured,
+      redirect_uri_configured: redirectValid,
+      token_encryption_configured: encryptionConfigured,
+      graph_api_version: this.config.graphVersion,
+      required_permissions: [...REQUIRED_META_PERMISSIONS],
+      status: configured ? 'configured' : 'not_configured',
+      reason: configured ? null : 'Cần Meta App ID, App Secret, HTTPS Redirect URI hợp lệ và khóa mã hóa token 32-byte.'
+    };
+  }
+
+  async createAuthorizationUrl() {
+    if (!this.configurationStatus().configured) throw new Error('Meta OAuth chưa được cấu hình an toàn.');
+    const state = crypto.randomBytes(32).toString('base64url');
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+    const stateHash = crypto.createHash('sha256').update(state).digest('hex');
+    await this.repository.savePendingOAuth(stateHash, expiresAt);
+    const url = new URL(`${this.graphClient.loginBaseUrl}/${this.config.graphVersion}/dialog/oauth`);
+    url.searchParams.set('client_id', this.config.appId);
+    url.searchParams.set('redirect_uri', this.config.redirectUri);
+    url.searchParams.set('response_type', 'code');
+    url.searchParams.set('state', state);
+    url.searchParams.set('scope', this.config.scopes.join(','));
+    return url.toString();
+  }
+
+  async handleCallback({ code, state, error } = {}) {
+    if (!state || typeof state !== 'string' || state.length > 256) throw new Error('OAuth state is missing or invalid.');
+    const stateHash = crypto.createHash('sha256').update(state).digest('hex');
+    if (!(await this.repository.consumePendingOAuth(stateHash))) throw new Error('OAuth state is invalid, expired, or already used.');
+    if (error) throw new Error(`Meta authorization was not completed (${String(error).slice(0, 80)}).`);
+    if (typeof code !== 'string' || code.length < 1 || code.length > 4096) throw new Error('Meta authorization code is missing or invalid.');
+    if (!this.configurationStatus().configured) throw new Error('Meta OAuth configuration changed during authorization.');
+
+    const shortToken = await this.graphClient.exchangeCode({
+      appId: this.config.appId,
+      appSecret: this.config.appSecret,
+      code,
+      redirectUri: this.config.redirectUri
+    });
+    if (typeof shortToken.access_token !== 'string') throw new Error('Meta did not return an access token.');
+    const tokenResponse = await this.graphClient.exchangeForLongLivedToken({
+      appId: this.config.appId,
+      appSecret: this.config.appSecret,
+      shortLivedToken: shortToken.access_token
+    });
+    const userToken = tokenResponse.access_token;
+    if (typeof userToken !== 'string') throw new Error('Meta did not return a long-lived access token.');
+
+    const profile = await this.graphClient.request('me', { token: userToken, params: { fields: 'id,name' } });
+    const permissionResponse = await this.graphClient.request('me/permissions', { token: userToken });
+    const grantedPermissions = (permissionResponse.data ?? [])
+      .filter((entry) => entry.status === 'granted')
+      .map((entry) => String(entry.permission));
+    const missingPermissions = REQUIRED_META_PERMISSIONS.filter((permission) => !grantedPermissions.includes(permission));
+    let managedPages = [];
+    if (grantedPermissions.includes('pages_show_list')) managedPages = await this.pageService.listManagedPages(userToken);
+
+    await this.repository.saveConnection({
+      status: missingPermissions.length ? 'missing_permissions' : 'connected',
+      user_id: String(profile.id ?? ''),
+      user_name: String(profile.name ?? ''),
+      user_token_encrypted: this.tokenVault.seal(userToken),
+      user_token_expires_at: expiryFromResponse(tokenResponse),
+      granted_permissions: grantedPermissions,
+      missing_permissions: missingPermissions,
+      connected_at: new Date().toISOString(),
+      last_verified_at: new Date().toISOString()
+    }, managedPages.map((page) => ({
+      page_id: page.page_id,
+      name: page.name,
+      category: page.category,
+      tasks: page.tasks,
+      page_token_encrypted: this.tokenVault.seal(page.page_access_token),
+      status: this.pageService.hasCreateContentTask(page) ? 'available' : 'missing_page_task'
+    })));
+    return { status: missingPermissions.length ? 'missing_permissions' : 'connected', missing_permissions: missingPermissions, page_count: managedPages.length };
+  }
+}

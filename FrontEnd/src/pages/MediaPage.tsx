@@ -148,7 +148,7 @@ export const MediaPage: React.FC<MediaPageProps> = ({ refreshSignal, onDataChang
         description="Hệ thống phân biệt rõ poster PNG/HTML thực tế với kịch bản video Markdown (chưa dựng MP4). Chỉ phục vụ tệp trong output/ và data/uploads/."
       />
 
-      <PosterTemplateStudio />
+      <PosterTemplateStudio onSaved={() => { void loadData(); onDataChanged(); }} />
 
       <Card loading={loading}>
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
