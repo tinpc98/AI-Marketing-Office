@@ -41,7 +41,7 @@ Route thật và việc lưu Media Library được kiểm tra với renderer gi
 
 ## Meta adapter và xuất bản
 
-Graph client, OAuth, state chống CSRF, TokenVault AES-256-GCM, connection repository riêng, Page discovery, Insights, đăng text/link/photo/multi-photo và publisher đã có implementation. Test dùng fetch mock/DI; chưa gọi Meta thật. Token chỉ nằm dạng mã hóa trong `data/meta-connections.json`, key ở environment ngoài backup. UI không nhận token.
+Graph client, OAuth, state chống CSRF, TokenVault AES-256-GCM, connection repository riêng, Page discovery, Insights, đăng text/link/photo/multi-photo và publisher đã có implementation. Test dùng fetch mock/DI; chưa gọi Meta thật. Kho Content hiện lưu một media attachment cho mỗi bài; multi-photo method chưa được nối vào UI/model bài. Token chỉ nằm dạng mã hóa trong `data/meta-connections.json`, key ở environment ngoài backup. UI không nhận token.
 
 Publishing và scheduler mặc định tắt. Unknown outcome không retry; page identity, Page task, V2 approval, hash, checklist và media được kiểm tra lại trước publish. In-process repository mutex chỉ phối hợp một Backend process; không chạy nhiều instance cùng ghi JSON.
 
