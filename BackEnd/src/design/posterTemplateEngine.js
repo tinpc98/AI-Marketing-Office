@@ -61,7 +61,7 @@ function fitText(value, maxChars, maxLines, field) {
 }
 
 function textLines(lines, { x, y, size, fill, weight = 400, lineHeight = 1.25 }) {
-  return `<text x="${x}" y="${y}" fill="${fill}" font-family="Arial, sans-serif" font-size="${size}" font-weight="${weight}">${lines
+  return `<text x="${x}" y="${y}" fill="${fill}" font-family="Noto Sans, Arial, sans-serif" font-size="${size}" font-weight="${weight}">${lines
     .map((line, index) => `<tspan x="${x}" dy="${index === 0 ? 0 : size * lineHeight}">${escapeXml(line)}</tspan>`)
     .join('')}</text>`;
 }

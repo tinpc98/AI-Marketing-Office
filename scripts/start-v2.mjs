@@ -5,12 +5,12 @@ import { fileURLToPath } from 'node:url';
 const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const backendDir = path.join(rootDir, 'BackEnd');
 const frontendDir = path.join(rootDir, 'FrontEnd');
-const isWindows = process.platform === 'win32';
+const viteCli = path.join(frontendDir, 'node_modules', 'vite', 'bin', 'vite.js');
 
 function startProcess(label, command, args, cwd) {
   const child = spawn(command, args, {
     cwd,
-    shell: isWindows,
+    shell: false,
     stdio: ['ignore', 'pipe', 'pipe']
   });
   child.stdout.on('data', (chunk) => {
@@ -27,8 +27,8 @@ function startProcess(label, command, args, cwd) {
 }
 
 console.log('Khởi động AI Marketing Office V3 (localhost)...');
-const backend = startProcess('BackEnd', 'node', ['src/server.js'], backendDir);
-const frontend = startProcess('FrontEnd', isWindows ? 'npm.cmd' : 'npm', ['run', 'dev'], frontendDir);
+const backend = startProcess('BackEnd', process.execPath, ['src/server.js'], backendDir);
+const frontend = startProcess('FrontEnd', process.execPath, [viteCli, '--host', '127.0.0.1', '--port', '5173'], frontendDir);
 
 function shutdown() {
   backend.kill();

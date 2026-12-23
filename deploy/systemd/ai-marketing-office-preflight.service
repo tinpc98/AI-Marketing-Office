@@ -1,0 +1,30 @@
+[Unit]
+Description=AI Marketing Office read-only publication preflight scheduler
+Requires=ai-marketing-office-backend.service
+After=ai-marketing-office-backend.service
+
+[Service]
+Type=simple
+User=aimo
+Group=aimo
+WorkingDirectory=/opt/ai-marketing-office
+EnvironmentFile=-/etc/ai-marketing-office/aimo.env
+Environment=WORKSPACE_ROOT=/opt/ai-marketing-office
+Environment=DATA_DIR=/var/lib/ai-marketing-office/data
+Environment=TZ=Asia/Ho_Chi_Minh
+Environment=SCHEDULER_INTERVAL_MS=60000
+ExecStart=/usr/bin/node /opt/ai-marketing-office/scripts/scheduler-preflight.mjs
+Restart=on-failure
+RestartSec=10s
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ReadOnlyPaths=/var/lib/ai-marketing-office /opt/ai-marketing-office/knowledge /opt/ai-marketing-office/output
+
+[Install]
+WantedBy=multi-user.target

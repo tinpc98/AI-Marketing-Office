@@ -13,19 +13,17 @@ AI Marketing Office V2 mở rộng trực tiếp trên nền tảng dữ liệu 
 - Đồng bộ V1 (`POST /api/sync/v1`) chạy lại `validatePosts()` và `validateActivityLog()` của V1 trước khi nhập; từ chối run lỗi schema; nhập idempotent không trùng lặp và bảo toàn chỉnh sửa của người dùng.
 - Truy cập file Media được sandbox nghiêm ngặt trong `output/` và `data/uploads/` qua `fs.realpathSync()`, chặn mọi path traversal (`..`, đường dẫn tuyệt đối, tệp ngoài vùng cho phép).
 
-## 3. Khởi động nhanh trên Windows
-1. Cài đặt phụ thuộc (chỉ cần chạy lần đầu):
-   ```powershell
-   cd BackEnd; npm install; cd ..\FrontEnd; npm install; cd ..
+## 3. Khởi động nhanh trên Windows và Linux
+1. Cài Node.js 22+ và dependency theo lockfile của từng package:
+   ```text
+   npm ci --prefix BackEnd
+   npm ci --prefix FrontEnd
    ```
-2. Khởi chạy đồng thời BackEnd và FrontEnd:
-   ```powershell
+2. Khởi chạy đồng thời BackEnd và FrontEnd từ PowerShell, Windows Terminal hoặc POSIX shell:
+   ```text
    node scripts/start-v2.mjs
    ```
-   Hoặc chạy script PowerShell:
-   ```powershell
-   .\start-v2.ps1
-   ```
+   `start-v2.ps1` vẫn có thể dùng như wrapper tiện lợi trên Windows. Không dùng chung `node_modules` giữa các hệ điều hành. Vận hành dài hạn trên Ubuntu xem [DEPLOYMENT-UBUNTU.md](DEPLOYMENT-UBUNTU.md).
 3. Mở trình duyệt truy cập: `http://127.0.0.1:5173` (API BackEnd: `http://127.0.0.1:3001`).
 
 ## 4. Đề xuất giai đoạn V3 — Kết nối Facebook (Meta Graph API)

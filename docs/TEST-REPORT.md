@@ -1,13 +1,13 @@
 # Báo cáo kiểm thử cục bộ
 
-Ngày chạy gần nhất: 2026-12-22.
+Ngày chạy gần nhất: 2026-12-23.
 
-- `npm run test:backend` tại thư mục gốc: 14/14 test PASS. Bao gồm API, provider auth detection, timeout/environment whitelist, 10 page import case, job queue/recovery, validation, category catalog, publication dry-run, Mock Graph Client, partial/cancelled sync, concurrent JSON update và poster SVG engine/API.
+- `npm test`: V1 validator 14/14, Backend 17/17 và deployment 4/4 test PASS. Gồm Codex PATH/HOME trên Windows/Linux, allowlist Nginx host/origin, PNG endpoint với renderer giả, SVG security, read-only preflight và backup/restore với SHA-256.
 - `node --test scripts/check.test.mjs`: 14/14 PASS, gồm topic, category code, dates, status, footer, nguồn, assets, dedup và activity log.
-- `npm run lint` tại `FrontEnd/`: PASS.
-- `npm run build` tại thư mục gốc: TypeScript và Vite production build PASS. Chunk lớn nhất là 508.80 kB minified / 165.00 kB gzip, vẫn cao hơn ngưỡng cảnh báo 500 kB.
+- `npm run lint`: PASS.
+- `npm run build`: TypeScript và Vite production build PASS. Chunk lớn nhất 509.11 kB minified / 165.02 kB gzip, vẫn cao hơn ngưỡng cảnh báo 500 kB.
 - Codex CLI health: 0.179.0, ChatGPT login confirmed. Chỉ chạy health probe; không chạy job AI.
-- Không chạy browser E2E (node_repl/Playwright/Puppeteer không khả dụng), scheduler worker hay Facebook thật. Mock Graph test chạy trong backend suite.
-- Poster tests xác nhận catalog 10 mẫu/4 kích thước, SVG escape nội dung, từ chối input màu/mẫu sai, trả header CSP/nosniff và không ghi file vào `output/`.
+- Không chạy Linux tests, Chromium PNG render thật, browser E2E, Facebook thật hoặc Internet deployment. `wsl --list --quiet` xác nhận WSL chưa có Linux distro; máy Windows không có Chromium/Chrome trong PATH.
+- Nginx/systemd unit là file mẫu chưa nạp vào hệ thống; preflight test không gọi mạng và không sửa state.
 
 Kết quả này là kiểm thử tự động hiện có, không phải nghiệm thu toàn bộ V3.

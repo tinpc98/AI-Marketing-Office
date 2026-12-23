@@ -16,15 +16,16 @@ function redactLogText(value) {
     .replace(/((?:access[_-]?token|client[_-]?secret|api[_-]?key)\s*[:=]\s*)[^\s,;]+/gi, '$1[REDACTED]');
 }
 
-function createChildEnvironment(source) {
+export function createChildEnvironment(source) {
   const allowed = [
     'PATH', 'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'APPDATA', 'LOCALAPPDATA',
     'USERPROFILE', 'HOME', 'CODEX_HOME', 'LANG', 'LC_ALL', 'TERM', 'ComSpec', 'PATHEXT'
   ];
   const env = Object.fromEntries(allowed.filter((key) => source[key] !== undefined).map((key) => [key, source[key]]));
   if (!env.HOME && env.USERPROFILE) env.HOME = env.USERPROFILE;
-  if (!env.CODEX_HOME && env.USERPROFILE) {
-    const codexHome = path.join(env.USERPROFILE, '.codex');
+  const homeDir = env.HOME || env.USERPROFILE;
+  if (!env.CODEX_HOME && homeDir) {
+    const codexHome = path.join(homeDir, '.codex');
     if (fs.existsSync(codexHome) && fs.statSync(codexHome).isDirectory()) env.CODEX_HOME = codexHome;
   }
   return env;
@@ -33,7 +34,11 @@ function createChildEnvironment(source) {
 function terminateProcessTree(child) {
   if (!child || child.killed) return;
   if (process.platform === 'win32' && Number.isInteger(child.pid) && child.pid > 0) {
-    const systemRoot = process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows';
+    const systemRoot = process.env.SystemRoot || process.env.WINDIR;
+    if (!systemRoot) {
+      child.kill();
+      return;
+    }
     const taskkill = path.join(systemRoot, 'System32', 'taskkill.exe');
     spawn(taskkill, ['/PID', String(child.pid), '/T', '/F'], {
       shell: false,
@@ -42,24 +47,26 @@ function terminateProcessTree(child) {
     }).on('error', () => child.kill());
     return;
   }
-  child.kill('SIGTERM');
+  try {
+    process.kill(-child.pid, 'SIGTERM');
+  } catch {
+    child.kill('SIGTERM');
+  }
 }
 
-export function defaultResolveCodexEntry() {
-  if (process.platform === 'win32') {
-    const appData = process.env.APPDATA || '';
-    const candidateJs = path.join(appData, 'npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js');
+export function defaultResolveCodexEntry({ env = process.env, platform = process.platform, execPath = process.execPath } = {}) {
+  if (platform === 'win32') {
+    const appData = env.APPDATA || '';
+    const candidateJs = appData
+      ? path.join(appData, 'npm', 'node_modules', '@openai', 'codex', 'bin', 'codex.js')
+      : '';
     if (candidateJs && fs.existsSync(candidateJs)) {
-      return { executable: process.execPath, prefixArgs: [candidateJs] };
+      return { executable: execPath, prefixArgs: [candidateJs] };
     }
   }
-  const unixCandidates = ['/usr/local/bin/codex', '/usr/bin/codex'];
-  for (const c of unixCandidates) {
-    if (fs.existsSync(c)) return { executable: c, prefixArgs: [] };
-  }
-  for (const entry of String(process.env.PATH ?? '').split(path.delimiter).filter(Boolean)) {
+  for (const entry of String(env.PATH ?? '').split(path.delimiter).filter(Boolean)) {
     // Do not return npm's codex.cmd shim: spawn(shell:false) requires a native executable.
-    const names = process.platform === 'win32' ? ['codex.exe'] : ['codex'];
+    const names = platform === 'win32' ? ['codex.exe'] : ['codex'];
     for (const name of names) {
       const candidate = path.join(entry, name);
       try {
@@ -210,7 +217,7 @@ export class CodexCLIProvider extends BaseAIProvider {
       const guidance = authMethod === 'api_key'
         ? 'Codex đang dùng API Key; ứng dụng chỉ cho phép đăng nhập ChatGPT. Hãy đổi phương thức thủ công rồi kiểm tra lại.'
         : authMethod === 'unauthenticated'
-          ? 'Mở PowerShell và tự đăng nhập Codex bằng tài khoản ChatGPT; ứng dụng không tự đăng nhập.'
+          ? 'Mở terminal và tự đăng nhập Codex bằng tài khoản ChatGPT; ứng dụng không tự đăng nhập.'
           : 'Không xác định được phương thức đăng nhập Codex. Ứng dụng đã chặn thực thi để tránh dùng nhầm API Key.';
       return {
         provider_id: this.id,
@@ -307,6 +314,7 @@ export class CodexCLIProvider extends BaseAIProvider {
         cwd: safeSandbox,
         env: childEnv,
         shell: false,
+        detached: process.platform !== 'win32',
         windowsHide: true,
         stdio: ['pipe', 'pipe', 'pipe']
       });

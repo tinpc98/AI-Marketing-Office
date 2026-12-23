@@ -1,0 +1,35 @@
+[Unit]
+Description=AI Marketing Office Backend
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=aimo
+Group=aimo
+WorkingDirectory=/opt/ai-marketing-office
+EnvironmentFile=-/etc/ai-marketing-office/aimo.env
+Environment=NODE_ENV=production
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=HOST=127.0.0.1
+Environment=PORT=3001
+Environment=WORKSPACE_ROOT=/opt/ai-marketing-office
+Environment=DATA_DIR=/var/lib/ai-marketing-office/data
+Environment=HOME=/var/lib/ai-marketing-office
+Environment=CODEX_HOME=/var/lib/ai-marketing-office/.codex
+Environment=TZ=Asia/Ho_Chi_Minh
+ExecStart=/usr/bin/node /opt/ai-marketing-office/BackEnd/src/server.js
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+ReadWritePaths=/var/lib/ai-marketing-office /var/backups/ai-marketing-office /opt/ai-marketing-office/output /opt/ai-marketing-office/knowledge
+
+[Install]
+WantedBy=multi-user.target

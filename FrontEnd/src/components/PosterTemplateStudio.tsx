@@ -8,6 +8,7 @@ export const PosterTemplateStudio: React.FC = () => {
   const [catalog, setCatalog] = useState<PosterTemplateCatalog | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [pngLoading, setPngLoading] = useState(false);
   const [form] = Form.useForm();
 
   useEffect(() => {
@@ -43,6 +44,24 @@ export const PosterTemplateStudio: React.FC = () => {
     link.click();
   };
 
+  const downloadPng = async () => {
+    try {
+      const values = await form.validateFields();
+      setPngLoading(true);
+      const blob = await api.renderPosterPng(values);
+      const pngUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = pngUrl;
+      link.download = 'poster-ai-marketing-office.png';
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(pngUrl), 1000);
+    } catch (error) {
+      if (error instanceof Error) message.error(error.message);
+    } finally {
+      setPngLoading(false);
+    }
+  };
+
   return (
     <Card title="Poster Template Studio (SVG cục bộ)" className="mt-4">
       <Alert
@@ -50,7 +69,7 @@ export const PosterTemplateStudio: React.FC = () => {
         showIcon
         className="mb-4"
         message="Tạo poster vector từ văn bản và màu sắc do người dùng cung cấp."
-        description="Studio không tự chèn logo, ảnh nền, giá, ưu đãi hay hotline. Chỉ nhập hotline/thông tin đã xác minh; nếu ghép asset khác sau khi tải xuống, hãy xác nhận quyền sử dụng trước khi duyệt bài."
+        description="Studio không tự chèn logo, ảnh nền, giá, ưu đãi hay hotline. Chỉ nhập hotline/thông tin đã xác minh; nếu ghép asset khác sau khi tải xuống, hãy xác nhận quyền sử dụng trước khi duyệt bài. Tải PNG cần Chromium/Chrome trên máy chạy backend."
       />
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         <Form form={form} layout="vertical" size="small" className="max-w-2xl">
@@ -76,6 +95,7 @@ export const PosterTemplateStudio: React.FC = () => {
           <Space>
             <Button type="primary" icon={<PictureOutlined />} loading={loading} onClick={() => void generate()}>Tạo preview</Button>
             {previewUrl && <Button icon={<DownloadOutlined />} onClick={download}>Tải SVG</Button>}
+            <Button icon={<DownloadOutlined />} loading={pngLoading} onClick={() => void downloadPng()}>Tải PNG</Button>
           </Space>
         </Form>
         <div className="min-h-64 rounded border border-slate-200 bg-slate-50 flex items-center justify-center p-3">

@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily AI Marketing Office backup
+
+[Timer]
+OnCalendar=*-*-* 02:15:00
+Persistent=true
+RandomizedDelaySec=5m
+Unit=ai-marketing-office-backup.service
+
+[Install]
+WantedBy=timers.target

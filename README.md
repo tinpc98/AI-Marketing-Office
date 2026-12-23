@@ -1,6 +1,6 @@
 # AI Marketing Office V3 — Phòng Marketing AI cục bộ
 
-AI Marketing Office kế thừa pipeline bản nháp V1 và website quản lý V2.1, chạy nội bộ trên máy Windows. Backend chỉ bind `127.0.0.1`; chưa có OAuth/Graph API, chưa xuất bản Facebook thật và không dùng OpenAI API trả phí. Codex CLI chỉ được chọn khi xác minh `codex login status` là ChatGPT; Manual Antigravity vẫn là đường dự phòng.
+AI Marketing Office kế thừa pipeline bản nháp V1 và website quản lý V2.1. Dự án hỗ trợ phát triển cục bộ trên Windows và có hướng dẫn triển khai Ubuntu Server 24.04 LTS. Backend mặc định chỉ bind `127.0.0.1`; chưa có OAuth/Graph API, chưa xuất bản Facebook thật và không dùng OpenAI API trả phí. Codex CLI chỉ được chọn khi xác minh `codex login status` là ChatGPT; Manual Antigravity vẫn là đường dự phòng.
 
 ## Cấu trúc chính
 - `AGENTS.md`: Nội quy vận hành và ranh giới an toàn bắt buộc.
@@ -47,13 +47,21 @@ AI Marketing Office kế thừa pipeline bản nháp V1 và website quản lý V
 
 ## Khởi động và kiểm thử (Node.js v22+)
 
-```powershell
+```text
+npm ci --prefix BackEnd
+npm ci --prefix FrontEnd
+npm start
+```
+
+Các lệnh trên dùng được trong PowerShell và POSIX shell. Mở giao diện ở `http://127.0.0.1:5173`; API ở `http://127.0.0.1:3001`.
+
+```text
 node scripts/start-v2.mjs
 ```
 
-Mở giao diện ở `http://127.0.0.1:5173`; API ở `http://127.0.0.1:3001`. Cài dependency trước nếu thư mục `node_modules` chưa có: `npm ci --prefix BackEnd` và `npm ci --prefix FrontEnd`.
+`npm start` gọi cùng launcher Node.js. Không dùng chung `node_modules` giữa Windows và Ubuntu; cài riêng bằng các lockfile trong `BackEnd/` và `FrontEnd/`.
 
-```powershell
+```text
 # Kiểm tra file mẫu
 node scripts/check.mjs examples/posts.demo.json
 
@@ -72,3 +80,5 @@ node scripts/check.mjs output/<run-id>/posts.json --activity output/<run-id>/act
 ```
 
 Lưu ý: `scripts/check.mjs` xác thực cấu trúc, quy tắc page, nguồn, file tài nguyên và chống trùng. Lịch trong V2 là lịch nội bộ; thao tác phê duyệt cuối/đăng bài Facebook chưa được tích hợp.
+
+Hướng dẫn triển khai Ubuntu Server 24.04 LTS: [docs/DEPLOYMENT-UBUNTU.md](docs/DEPLOYMENT-UBUNTU.md). Cấu hình systemd/Nginx trong `deploy/` là mẫu; chưa được kích hoạt trên máy chủ.

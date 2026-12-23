@@ -39,6 +39,7 @@ import {
 } from './services/contentCategoryCatalog.js';
 import { dryRunPublication, getPublicationMode } from './publishing/publicationService.js';
 import { listPosterTemplates, renderPosterSvg } from './design/posterTemplateEngine.js';
+import { renderSvgToPngBuffer } from './design/posterPngRenderer.js';
 
 function readPngDimensions(filePath) {
   try {
@@ -172,7 +173,15 @@ function enrichPost(post, mediaList, duplicateIssues = []) {
   };
 }
 
-export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = false, customProviders } = {}) {
+export async function createApp({
+  workspaceRoot,
+  dataDir,
+  autoSyncOnStartup = false,
+  customProviders,
+  posterPngRenderer = renderSvgToPngBuffer,
+  allowedHosts = process.env.APP_ALLOWED_HOSTS,
+  allowedOrigins = process.env.APP_ALLOWED_ORIGINS
+} = {}) {
   const resolvedRoot = path.resolve(workspaceRoot);
   const resolvedDataDir = path.resolve(dataDir ?? path.join(resolvedRoot, 'data'));
   const repository = new JsonMarketingRepository(resolvedDataDir);
@@ -194,6 +203,29 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
 
   const app = express();
   app.disable('x-powered-by');
+  const parseList = (value) => (Array.isArray(value) ? value : String(value ?? '').split(','))
+    .map((entry) => String(entry).trim())
+    .filter(Boolean);
+  const localHosts = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
+  const configuredHosts = new Set(parseList(allowedHosts).map((value) => {
+    try { return new URL(`http://${value}`).hostname.toLowerCase(); } catch { return ''; }
+  }).filter(Boolean));
+  const configuredOrigins = new Set(parseList(allowedOrigins).map((value) => {
+    try {
+      const url = new URL(value);
+      return ['http:', 'https:'].includes(url.protocol)
+        && !url.username && !url.password && url.pathname === '/' && !url.search && !url.hash
+        ? url.origin
+        : '';
+    } catch { return ''; }
+  }).filter(Boolean));
+  const isAllowedOrigin = (origin) => {
+    if (!origin) return true;
+    try {
+      const originUrl = new URL(origin);
+      return (originUrl.protocol === 'http:' && localHosts.has(originUrl.hostname)) || configuredOrigins.has(originUrl.origin);
+    } catch { return false; }
+  };
   app.use((req, res, next) => {
     const host = String(req.headers.host ?? '').toLowerCase();
     let hostname = '';
@@ -202,7 +234,7 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
     } catch {
       return res.status(400).json({ error: 'Host header không hợp lệ.' });
     }
-    if (!['localhost', '127.0.0.1', '[::1]', '::1'].includes(hostname)) {
+    if (!localHosts.has(hostname) && !configuredHosts.has(hostname)) {
       return res.status(403).json({ error: 'Backend chỉ nhận yêu cầu qua localhost.' });
     }
 
@@ -214,7 +246,7 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
       } catch {
         return res.status(403).json({ error: 'Origin không hợp lệ.' });
       }
-      if (originUrl.protocol !== 'http:' || !['localhost', '127.0.0.1', '[::1]'].includes(originUrl.hostname)) {
+      if (!((originUrl.protocol === 'http:' && localHosts.has(originUrl.hostname)) || configuredOrigins.has(originUrl.origin))) {
         return res.status(403).json({ error: 'Origin ngoài ứng dụng cục bộ bị từ chối.' });
       }
     }
@@ -226,7 +258,7 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
   });
   app.use(
     cors({
-      origin: [/^http:\/\/localhost(:\d+)?$/, /^http:\/\/127\.0\.0\.1(:\d+)?$/]
+      origin: (origin, callback) => callback(null, isAllowedOrigin(origin))
     })
   );
   app.use(express.json({ limit: '6mb' }));
@@ -412,6 +444,19 @@ export async function createApp({ workspaceRoot, dataDir, autoSyncOnStartup = fa
       return res.send(result.svg);
     } catch (error) {
       return res.status(error.statusCode ?? 400).json({ error: error.message || 'Không tạo được poster.' });
+    }
+  });
+
+  app.post('/api/poster-templates/render-png', async (req, res) => {
+    try {
+      const result = renderPosterSvg(req.body ?? {});
+      const png = await posterPngRenderer(result.svg);
+      res.setHeader('Content-Type', 'image/png');
+      res.setHeader('Content-Disposition', `attachment; filename="${result.filename.replace(/\.svg$/i, '.png')}"`);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      return res.send(png);
+    } catch (error) {
+      return res.status(error.statusCode ?? 500).json({ error: error.message || 'Không render được poster PNG.' });
     }
   });
 

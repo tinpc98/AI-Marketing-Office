@@ -47,11 +47,12 @@ function updateFixtureHotline(workspaceRoot) {
   }
 }
 
-async function startTestServer(sandbox, autoSyncOnStartup = false) {
+async function startTestServer(sandbox, autoSyncOnStartup = false, appOptions = {}) {
   const { app, repository } = await createApp({
     workspaceRoot: sandbox.workspaceRoot,
     dataDir: sandbox.dataDir,
-    autoSyncOnStartup
+    autoSyncOnStartup,
+    ...appOptions
   });
   const server = await new Promise((resolve) => {
     const srv = app.listen(0, '127.0.0.1', () => resolve(srv));
@@ -60,6 +61,85 @@ async function startTestServer(sandbox, autoSyncOnStartup = false) {
   const baseUrl = `http://127.0.0.1:${port}`;
   return { server, baseUrl, repository };
 }
+
+test('Backend keeps localhost defaults and can allow only an explicitly configured HTTPS reverse-proxy host/origin', async () => {
+  const sb = makeIsolatedWorkspace();
+  const srv = await startTestServer(sb, false, {
+    allowedHosts: ['marketing.example.test'],
+    allowedOrigins: ['https://marketing.example.test']
+  });
+  try {
+    const response = await fetch(`${srv.baseUrl}/api/publication/status`, {
+      headers: { Host: 'marketing.example.test', Origin: 'https://marketing.example.test' }
+    });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('access-control-allow-origin'), 'https://marketing.example.test');
+
+    const wrongOrigin = await fetch(`${srv.baseUrl}/api/publication/status`, {
+      headers: { Host: 'marketing.example.test', Origin: 'https://untrusted.example.test' }
+    });
+    assert.equal(wrongOrigin.status, 403);
+
+    const wrongHostStatus = await new Promise((resolve, reject) => {
+      const request = http.get({
+        hostname: '127.0.0.1',
+        port: new URL(srv.baseUrl).port,
+        path: '/api/publication/status',
+        headers: { Host: 'untrusted.example.test', Origin: 'https://marketing.example.test' }
+      }, (response) => resolve(response.statusCode));
+      request.once('error', reject);
+    });
+    assert.equal(wrongHostStatus, 403);
+  } finally {
+    await new Promise((resolve) => srv.server.close(resolve));
+    fs.rmSync(sb.tmp, { recursive: true, force: true });
+  }
+});
+
+test('Backend rejects non-local Host headers when reverse-proxy allowlists are not configured', async () => {
+  const sb = makeIsolatedWorkspace();
+  const srv = await startTestServer(sb);
+  try {
+    const status = await new Promise((resolve, reject) => {
+      const request = http.get({
+        hostname: '127.0.0.1',
+        port: new URL(srv.baseUrl).port,
+        path: '/api/health',
+        headers: { Host: 'marketing.example.test' }
+      }, (response) => resolve(response.statusCode));
+      request.once('error', reject);
+    });
+    assert.equal(status, 403);
+  } finally {
+    await new Promise((resolve) => srv.server.close(resolve));
+    fs.rmSync(sb.tmp, { recursive: true, force: true });
+  }
+});
+
+test('Poster PNG endpoint returns a rendered image buffer with safe response headers', async () => {
+  const sb = makeIsolatedWorkspace();
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]);
+  const srv = await startTestServer(sb, false, {
+    posterPngRenderer: async (svg) => {
+      assert.match(svg, /font-family="Noto Sans, Arial, sans-serif"/);
+      return png;
+    }
+  });
+  try {
+    const response = await fetch(`${srv.baseUrl}/api/poster-templates/render-png`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ template_code: 'brand-general', size_code: 'square', title: 'Tiếng Việt' })
+    });
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type') ?? '', /image\/png/);
+    assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), png);
+  } finally {
+    await new Promise((resolve) => srv.server.close(resolve));
+    fs.rmSync(sb.tmp, { recursive: true, force: true });
+  }
+});
 
 async function apiJson(baseUrl, pathname, options = {}) {
   const res = await fetch(`${baseUrl}${pathname}`, {

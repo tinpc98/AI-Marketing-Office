@@ -79,6 +79,30 @@ export const api = {
     }
     return response.blob();
   },
+  renderPosterPng: async (payload: {
+    template_code: string;
+    size_code: string;
+    title: string;
+    body?: string;
+    kicker?: string;
+    cta?: string;
+    hotline?: string;
+    footer?: string;
+    primary_color?: string;
+    secondary_color?: string;
+    background_color?: string;
+  }) => {
+    const response = await fetch('/api/poster-templates/render-png', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    });
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(data.error || `Không render được PNG (HTTP ${response.status})`);
+    }
+    return response.blob();
+  },
   getProviders: () => request<{ providers: ProviderHealth[] }>('/api/providers'),
   getJobs: () => request<{ jobs: ExecutionJob[]; active_job_id: string | null }>('/api/jobs'),
   confirmJob: (id: string) => request<{ job: ExecutionJob }>(`/api/jobs/${encodeURIComponent(id)}/confirm`, { method: 'POST' }),

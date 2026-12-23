@@ -22,7 +22,7 @@ Chạy `node scripts/start-v2.mjs`, sau đó mở `http://127.0.0.1:5173`. Khôn
 
 - Mở Kho Media và dùng Poster Template Studio để chọn một trong 10 bố cục cùng kích thước vuông, dọc, story hoặc ngang.
 - Nhập tiêu đề, nội dung và màu; chỉ điền CTA/hotline đã xác minh. Hệ thống báo lỗi nếu chữ quá dài để bố cục hiển thị đầy đủ.
-- Tạo preview rồi tải SVG thủ công. Poster chỉ có vector, chữ và màu; logo/ảnh cần được ghép riêng sau khi xác minh quyền sử dụng. Tệp tải xuống chưa tự được thêm vào Kho Media.
+- Tạo preview rồi tải SVG thủ công; nút PNG dùng Chromium/Chrome cài trên máy Backend. Poster chỉ có vector, chữ và màu; logo/ảnh cần được ghép riêng sau khi xác minh quyền sử dụng. Tệp tải xuống chưa tự được thêm vào Kho Media.
 
 ## Backup
 
