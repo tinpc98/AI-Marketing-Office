@@ -14,7 +14,8 @@ import {
 import {
   validateAndNormalizeFanpage,
   computeFanpageCompleteness,
-  normalizeFacebookUrl,
+  duplicateFacebook,
+  fanpageView,
   parseFanpagesCsv,
   fanpagesToCsv
 } from './services/fanpageValidator.js';
@@ -41,6 +42,7 @@ import {
 import { dryRunPublication, getPublicationMode } from './publishing/publicationService.js';
 import { listPosterTemplates, renderPosterSvg } from './design/posterTemplateEngine.js';
 import { renderSvgToPngBuffer } from './design/posterPngRenderer.js';
+import { importManagedPages, localFanpages } from './services/fanpageImport.js';
 import { MetaGraphClient } from './meta/MetaGraphClient.js';
 import { TokenVault } from './meta/TokenVault.js';
 import { ConnectionRepository } from './meta/ConnectionRepository.js';
@@ -192,6 +194,7 @@ export async function createApp({
   posterPngRenderer = renderSvgToPngBuffer,
   metaConfig,
   metaGraphClient,
+  desktopOrigin = '',
   metaTokenVault,
   publishingEnabled = process.env.PUBLISHING_ENABLED === 'true',
   schedulerEnabled = process.env.SCHEDULER_ENABLED === 'true',
@@ -242,9 +245,7 @@ export async function createApp({
     repository,
     customProviders
   });
-  void schedulerWorker.start().catch((error) => {
-    console.error(JSON.stringify({ service: 'facebook_scheduler', event: 'publication_scheduler_start_failed', error: error.message }));
-  });
+  await schedulerWorker.start();
 
   const app = express();
   app.disable('x-powered-by');
@@ -875,6 +876,7 @@ export async function createApp({
   );
 
   // --- Fanpage Management (static subroutes BEFORE :id) ---
+  const profiles = () => localFanpages(resolvedRoot, connectionRepository.readState());
   app.get('/api/fanpages/import-template', (req, res) => {
     const format = String(req.query?.format ?? 'csv').toLowerCase();
     if (format === 'json') {
@@ -893,7 +895,7 @@ export async function createApp({
 
   app.get('/api/fanpages/export', (req, res) => {
     const format = String(req.query?.format ?? 'json').toLowerCase();
-    const pages = readAllFanpageFiles(resolvedRoot).map((f) => f.data);
+    const pages = profiles();
     if (format === 'csv') {
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader('Content-Disposition', 'attachment; filename="fanpages-export.csv"');
@@ -924,15 +926,15 @@ export async function createApp({
         return res.status(400).json({ error: 'Dữ liệu nhập phải là mảng JSON hoặc chuỗi CSV hợp lệ.' });
       }
 
-      const existingPages = readAllFanpageFiles(resolvedRoot).map((f) => f.data);
+      const existingPages = profiles();
       const existingIds = new Set(existingPages.map((p) => p.id));
-      const existingUrls = new Set(existingPages.map((p) => normalizeFacebookUrl(p.facebook_url)).filter(Boolean));
+
 
       const imported = [];
       const rejected = [];
 
       for (const [idx, raw] of rawItems.entries()) {
-        const validated = validateAndNormalizeFanpage(raw, template, validCodes);
+        const validated = validateAndNormalizeFanpage(raw, template, validCodes, existingIds);
         if (!validated.ok) {
           rejected.push({ row: idx + 1, id: raw?.id, errors: validated.errors });
           continue;
@@ -942,17 +944,16 @@ export async function createApp({
           rejected.push({ row: idx + 1, id: fp.id, errors: [`Trùng ID "${fp.id}"`] });
           continue;
         }
-        const normUrl = normalizeFacebookUrl(fp.facebook_url);
-        if (normUrl && existingUrls.has(normUrl)) {
-          rejected.push({ row: idx + 1, id: fp.id, errors: [`Trùng URL Facebook "${fp.facebook_url}"`] });
+        const duplicate = duplicateFacebook(fp, existingPages);
+        if (duplicate) {
+          rejected.push({ row: idx + 1, id: fp.id, errors: ['Trùng Page ID hoặc URL Facebook với ' + duplicate.id] });
           continue;
         }
-
-        const targetPath = path.join(resolvedRoot, 'knowledge', 'fanpages', `${fp.id}.json`);
+        const targetPath = path.join(resolvedRoot, 'knowledge', 'fanpages', fp.id + '.json');
         fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-        fs.writeFileSync(targetPath, JSON.stringify(fp, null, 2), 'utf8');
+        fs.writeFileSync(targetPath, JSON.stringify(fp, null, 2), { flag: 'wx', mode: 0o600 });
         existingIds.add(fp.id);
-        if (normUrl) existingUrls.add(normUrl);
+        existingPages.push(fp);
         imported.push(fp);
       }
 
@@ -1001,7 +1002,7 @@ export async function createApp({
         examplesCountByPage.set(ex.page_id, (examplesCountByPage.get(ex.page_id) ?? 0) + 1);
       }
 
-      const allPages = readAllFanpageFiles(resolvedRoot).map(({ data }) => {
+      const allPages = profiles().map(data => {
         const completeness = computeFanpageCompleteness(data);
         return {
           ...data,
@@ -1022,7 +1023,7 @@ export async function createApp({
             p.id.toLowerCase().includes(needle) ||
             (p.name ?? '').toLowerCase().includes(needle) ||
             (p.group ?? '').toLowerCase().includes(needle) ||
-            (p.notes ?? '').toLowerCase().includes(needle)
+            String(p.notes ?? '').toLowerCase().includes(needle)
         );
       }
       if (topic && String(topic).trim()) {
@@ -1039,7 +1040,7 @@ export async function createApp({
         pages = pages.filter((p) => p.completeness.score_percent < 100);
       }
 
-      res.json({ fanpages: pages, groups, template: readFanpageTemplate(resolvedRoot) });
+      res.json({ fanpages: pages, groups, reserved_ids: allPages.map(p => p.id), template: readFanpageTemplate(resolvedRoot) });
     })
   );
 
@@ -1048,7 +1049,7 @@ export async function createApp({
     if (!fs.existsSync(filePath)) {
       return res.status(404).json({ error: `Không tìm thấy Fanpage "${req.params.id}"` });
     }
-    const fp = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    const fp = fanpageView(JSON.parse(fs.readFileSync(filePath, 'utf8')));
     return res.json({ fanpage: { ...fp, completeness: computeFanpageCompleteness(fp) } });
   });
 
@@ -1056,7 +1057,8 @@ export async function createApp({
     const topics = readTopics(resolvedRoot);
     const validCodes = new Set(topics.map((t) => t.code));
     const template = readFanpageTemplate(resolvedRoot);
-    const result = validateAndNormalizeFanpage(req.body, template, validCodes);
+    const all = profiles();
+    const result = validateAndNormalizeFanpage(req.body, template, validCodes, new Set(all.map(p => p.id)));
     if (!result.ok) {
       return res.status(400).json({ error: result.errors.join('; '), errors: result.errors });
     }
@@ -1064,15 +1066,10 @@ export async function createApp({
     if (fs.existsSync(targetPath)) {
       return res.status(409).json({ error: `Fanpage với ID "${result.value.id}" đã tồn tại.` });
     }
-    const normUrl = normalizeFacebookUrl(result.value.facebook_url);
-    if (normUrl) {
-      const dupUrl = readAllFanpageFiles(resolvedRoot).find((f) => normalizeFacebookUrl(f.data.facebook_url) === normUrl);
-      if (dupUrl) {
-        return res.status(409).json({ error: `URL Facebook đã được sử dụng bởi Fanpage "${dupUrl.data.id}".` });
-      }
-    }
+    const duplicate = duplicateFacebook(result.value, all);
+    if (duplicate) return res.status(409).json({ error: 'Page ID hoặc URL Facebook đã có trong hồ sơ ' + duplicate.id + '.' });
     fs.mkdirSync(path.dirname(targetPath), { recursive: true });
-    fs.writeFileSync(targetPath, JSON.stringify(result.value, null, 2), 'utf8');
+    fs.writeFileSync(targetPath, JSON.stringify(result.value, null, 2), { flag: 'wx', mode: 0o600 });
     return res.status(201).json({ fanpage: { ...result.value, completeness: computeFanpageCompleteness(result.value) } });
   });
 
@@ -1088,15 +1085,15 @@ export async function createApp({
     if (!result.ok) {
       return res.status(400).json({ error: result.errors.join('; '), errors: result.errors });
     }
-    const normUrl = normalizeFacebookUrl(result.value.facebook_url);
-    if (normUrl) {
-      const dupUrl = readAllFanpageFiles(resolvedRoot).find(
-        (f) => f.data.id !== req.params.id && normalizeFacebookUrl(f.data.facebook_url) === normUrl
-      );
-      if (dupUrl) {
-        return res.status(409).json({ error: `URL Facebook đã được sử dụng bởi Fanpage "${dupUrl.data.id}".` });
-      }
+    const meta = connectionRepository.readState();
+    const linkedId = meta.pages.find(page => page.linked_profile_id === req.params.id)?.page_id
+      ?? Object.entries(meta.profile_links ?? {}).find(([, profile]) => profile === req.params.id)?.[0];
+    if (linkedId && result.value.facebook_page_id && result.value.facebook_page_id !== linkedId) {
+      return res.status(409).json({ error: 'Page ID khác với Facebook đã liên kết.' });
     }
+    if (linkedId) result.value.facebook_page_id = linkedId;
+    const duplicate = duplicateFacebook(result.value, profiles().filter(page => page.id !== req.params.id));
+    if (duplicate) return res.status(409).json({ error: 'Page ID hoặc URL Facebook đã có trong hồ sơ ' + duplicate.id + '.' });
     fs.writeFileSync(targetPath, JSON.stringify(result.value, null, 2), 'utf8');
     return res.json({ fanpage: { ...result.value, completeness: computeFanpageCompleteness(result.value) } });
   });
@@ -1119,9 +1116,13 @@ export async function createApp({
         name: newName,
         name_verified: false,
         status: 'active',
-        facebook_url: null
+        facebook_url: null,
+        facebook_page_id: null,
+        facebook_avatar_url: null,
+        page_id: null,
+        meta_page_id: null
       },
-      src,
+      null,
       validCodes
     );
     if (!result.ok) {
@@ -2147,25 +2148,38 @@ export async function createApp({
     res.json(await connectionService.verify());
   }));
 
-  app.get('/api/meta/oauth/start', asyncHandler(async (_req, res) => {
-    const authorizationUrl = await oauthService.createAuthorizationUrl();
+  app.post('/api/meta/pages/import', asyncHandler(async (req, res) => {
+    const imported = await importManagedPages(resolvedRoot, connectionService, req.body);
+    res.status(201).json(imported);
+  }));
+
+  app.get('/api/meta/oauth/start', asyncHandler(async (req, res) => {
+    const authorizationUrl = await oauthService.createAuthorizationUrl(req.query.for === 'fanpages');
     res.json({ authorization_url: authorizationUrl });
   }));
 
   app.get('/api/meta/oauth/callback', asyncHandler(async (req, res) => {
+    const destination = desktopOrigin + (String(req.query.state).startsWith('pages.') ? '/fanpages' : '/settings');
     try {
       const result = await oauthService.handleCallback({ code: req.query.code, state: req.query.state, error: req.query.error });
-      return res.redirect(303, `/settings?meta=${encodeURIComponent(result.status)}`);
-    } catch (error) {
-      return res.redirect(303, `/settings?meta_error=${encodeURIComponent(error.message.slice(0, 180))}`);
+      return res.redirect(303, destination + '?meta=' + encodeURIComponent(result.status));
+    } catch {
+      // Never put provider error details, tokens or codes into a redirect.
+      return res.redirect(303, destination + '?meta_error=' + (req.query.error ? 'declined' : 'failed'));
     }
   }));
 
   app.post('/api/meta/pages/:pageId/link', asyncHandler(async (req, res) => {
     const profileId = String(req.body?.local_profile_id ?? '').trim();
-    const localPage = readAllFanpageFiles(resolvedRoot).map((file) => file.data).find((page) => page.id === profileId);
+    const all = profiles();
+    const localPage = all.find(page => page.id === profileId);
     if (!localPage) return res.status(404).json({ error: 'Không tìm thấy hồ sơ Fanpage local để liên kết.' });
-    res.json(await connectionService.linkPage(profileId, String(req.params.pageId)));
+    const available = (await connectionService.getStatus()).pages.find(page => page.page_id === req.params.pageId);
+    if (!available || (localPage.facebook_page_id && localPage.facebook_page_id !== available.page_id)
+        || duplicateFacebook({ ...available, facebook_page_id: available.page_id }, all.filter(page => page.id !== profileId))) {
+      return res.status(409).json({ error: 'Page ID trùng hồ sơ khác, không khớp hoặc chưa được cấp quyền.' });
+    }
+    res.json(await connectionService.linkPage(profileId, available.page_id));
   }));
 
   app.post('/api/meta/pages/:pageId/sync', asyncHandler(async (req, res) => {
@@ -2311,5 +2325,5 @@ export async function createApp({
     res.status(statusCode).json({ error: err.message || 'Lỗi xử lý máy chủ' });
   });
 
-  return { app, repository, aiExec };
+  return { app, repository, aiExec, schedulerWorker, livePublishingService, connectionService };
 }

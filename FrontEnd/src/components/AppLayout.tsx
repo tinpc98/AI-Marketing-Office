@@ -11,6 +11,7 @@ import {
   CalendarOutlined,
   BarChartOutlined,
   SettingOutlined,
+  ControlOutlined,
   SyncOutlined,
   MenuFoldOutlined,
   MenuUnfoldOutlined,
@@ -22,6 +23,7 @@ import { api } from '../api/client';
 const { Header, Sider, Content } = Layout;
 const { useBreakpoint } = Grid;
 
+const desktop = Boolean(document.querySelector('meta[name="aimo-desktop"]'));
 const MENU_ITEMS = [
   { key: '/', icon: <DashboardOutlined />, label: 'Tổng quan' },
   { key: '/dispatch', icon: <MessageOutlined />, label: 'Giao việc Trưởng phòng' },
@@ -32,6 +34,7 @@ const MENU_ITEMS = [
   { key: '/media', icon: <PictureOutlined />, label: 'Kho hình ảnh & video' },
   { key: '/calendar', icon: <CalendarOutlined />, label: 'Lịch nội dung' },
   { key: '/analytics', icon: <BarChartOutlined />, label: 'Thống kê cơ bản' },
+  ...(desktop ? [{ key: '/service', icon: <ControlOutlined />, label: 'Quản lý dịch vụ' }] : []),
   { key: '/settings', icon: <SettingOutlined />, label: 'Cài đặt' }
 ];
 
@@ -95,12 +98,12 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onSyncCompleted 
           style={{ position: 'sticky', top: 0, height: '100vh', overflow: 'auto' }}
         >
           <div className="flex items-center gap-3 px-4 py-4 border-b border-slate-800">
-            <div
+            {desktop ? <img src="/icon.svg" alt="" className="shrink-0 w-10 h-10" /> : <div
               className="flex items-center justify-center rounded-lg font-bold text-white shrink-0"
               style={{ width: 36, height: 36, backgroundColor: '#F37021' }}
             >
               AI
-            </div>
+            </div>}
             {!collapsed && (
               <div className="overflow-hidden">
                 <div className="text-white font-semibold text-sm truncate">AI Marketing Office</div>
@@ -155,7 +158,7 @@ export const AppLayout: React.FC<AppLayoutProps> = ({ children, onSyncCompleted 
 
           <Space wrap size="small">
             <Tag color="default" className="hidden md:inline-block">
-              Localhost · Chưa kết nối Facebook
+              Máy cục bộ
             </Tag>
             <Tag color="orange" className="hidden sm:inline-block">
               Giờ VN (+07:00)

@@ -12,6 +12,7 @@ const ContentPage = lazy(() => import('./pages/ContentPage').then((m) => ({ defa
 const MediaPage = lazy(() => import('./pages/MediaPage').then((m) => ({ default: m.MediaPage })));
 const CalendarPage = lazy(() => import('./pages/CalendarPage').then((m) => ({ default: m.CalendarPage })));
 const AnalyticsPage = lazy(() => import('./pages/AnalyticsPage').then((m) => ({ default: m.AnalyticsPage })));
+const ServicePage = lazy(() => import('./pages/ServicePage').then((m) => ({ default: m.ServicePage })));
 const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
 
 export const App: React.FC = () => {
@@ -37,6 +38,7 @@ export const App: React.FC = () => {
           <Route path="/media" element={<MediaPage refreshSignal={refreshSignal} onDataChanged={bumpRefresh} />} />
           <Route path="/calendar" element={<CalendarPage refreshSignal={refreshSignal} onDataChanged={bumpRefresh} />} />
           <Route path="/analytics" element={<AnalyticsPage refreshSignal={refreshSignal} />} />
+          <Route path="/service" element={<ServicePage />} />
           <Route path="/settings" element={<SettingsPage refreshSignal={refreshSignal} onDataChanged={bumpRefresh} />} />
         </Routes>
       </Suspense>

@@ -9,13 +9,30 @@ Tài liệu chính thức được kiểm tra ngày 23-12-2026 (+07:00): Meta đ
 ## Endpoint và quyền
 
 - OAuth: `https://www.facebook.com/v27.0/dialog/oauth`, sau đó server đổi code qua `https://graph.facebook.com/v27.0/oauth/access_token`.
-- Page discovery: `GET /me/accounts?fields=id,name,category,access_token,tasks`; Page token chỉ được giải mã trong bộ nhớ Backend.
+- Page discovery: `GET /me/accounts?fields=id,name,category,access_token,tasks,link,picture`; Page token chỉ được giải mã trong bộ nhớ Backend.
 - Đăng bài: `POST /{page-id}/feed` cho văn bản/liên kết; `POST /{page-id}/photos` cho một ảnh; upload unpublished photos rồi truyền `attached_media[index]` cho album nhiều ảnh. Meta yêu cầu Page token, task `CREATE_CONTENT`, cùng các quyền `pages_manage_posts`, `pages_read_engagement` và `pages_show_list`; ảnh tối đa 10 MB. [Page Feed](https://developers.facebook.com/docs/graph-api/reference/page/feed/), [Page Photos](https://developers.facebook.com/docs/graph-api/reference/page/photos/).
 - Adapter có method đăng nhiều ảnh và được mock test; Kho Content hiện gắn một media cho mỗi bài nên chưa có luồng multi-photo end-to-end trong UI.
 - Đọc bài hiện hành có thể cần `pages_read_user_content`; lấy Insights dùng `read_insights` và allowlist metrics đang có trong code. Quyền nâng cao / App Review có thể cần thiết tùy ứng dụng và Page. [Permissions](https://developers.facebook.com/documentation/development/permissions), [Page Insights](https://developers.facebook.com/docs/graph-api/reference/insights/).
 - Nếu Graph trả code `190`, status phân biệt token hết hạn (`463`), authorization bị thu hồi (`458`) và cần xác thực lại (`459`, `460`, `464`, `467`). Meta có thể chỉ báo token hết hiệu lực khi API request tiếp theo được gọi. [Access token debugging](https://developers.facebook.com/docs/facebook-login/guides/access-tokens/debugging/), [Graph API error handling](https://developers.facebook.com/docs/graph-api/guides/error-handling/).
 
-## Cấu hình
+## Cấu hình bản cài Ubuntu 3.0.2
+
+1. Người quản trị tạo hoặc chọn ứng dụng trong [Meta for Developers](https://developers.facebook.com/apps/). Bật Facebook Login và trường hợp sử dụng phù hợp cho Pages. Lấy App ID và App Secret từ phần cài đặt cơ bản. Không đưa App Secret vào trình duyệt, mã React hoặc nội dung giao cho AI.
+2. Trong phần cài đặt Facebook Login, thêm địa chỉ HTTPS do bạn kiểm soát vào **Valid OAuth Redirect URIs**. Ví dụ minh họa là `https://marketing.example.org/api/meta/oauth/callback`. Cần dùng tên miền thật với HTTPS hoạt động và khớp cả đường dẫn, dấu gạch cuối. [Luồng đăng nhập của Meta](https://developers.facebook.com/documentation/facebook-login/guides/advanced/manual-flow).
+3. Quản trị viên chỉ chuyển tiếp GET tại đúng đường dẫn `/api/meta/oauth/callback` tới `http://127.0.0.1:39831/api/meta/oauth/callback` trên máy chạy ứng dụng, giữ nguyên chuỗi truy vấn, đặt Host phía backend là `127.0.0.1:39831`. Không công khai giao diện, đường dẫn khác hoặc cổng dịch vụ. Tắt ghi truy vấn OAuth vào log proxy. Bản cài không tự cấp HTTPS. Cần hoàn tất đăng nhập trong cùng trình duyệt và trên máy mở ứng dụng để quay lại phiên cục bộ.
+4. Mở `~/.local/share/ai-marketing-office/settings.env` bằng tài khoản chạy ứng dụng. Điền ba dòng đã có, giữ các mục khác. Không sao chép giá trị minh họa bên dưới.
+
+```dotenv
+META_APP_ID=<ID của ứng dụng Meta>
+META_APP_SECRET=<bí mật của ứng dụng Meta>
+META_REDIRECT_URI=https://marketing.example.org/api/meta/oauth/callback
+```
+
+5. Giữ quyền riêng tư của `settings.env` và `meta.key` (0600). Bản desktop tự tạo khóa khi mở lần đầu. Không thay khóa cũ. Vào **Quản lý dịch vụ → Khởi động lại dịch vụ**.
+6. Mở **Quản lý Fanpage → Kết nối Facebook**. Luồng nhập yêu cầu `pages_show_list` và `pages_read_engagement`. Bấm **Tiếp tục với Facebook**, cấp quyền chỉ cho trang cần dùng. Nếu chưa thấy trang, kiểm tra quyền quản lý của tài khoản, lựa chọn trang, vai trò thử nghiệm, mức truy cập và yêu cầu App Review trong bảng điều khiển Meta. Xem [Pages API](https://developers.facebook.com/documentation/pages-api/getting-started) và [quyền của Meta](https://developers.facebook.com/documentation/development/permissions).
+7. Chọn trang rồi **Xác nhận nhập**. Backend đối chiếu lại danh sách trước khi liên kết. Tên và ảnh cần được kiểm tra trước khi dùng trong nội dung. Trạng thái thiếu quyền đăng, đọc nội dung người dùng hoặc Insights trong Cài đặt vẫn có thể xuất hiện sau khi nhập vì luồng nhập chỉ yêu cầu hai quyền đọc. Luồng đầy đủ tại **Cài đặt** dành cho người dùng chủ động cấp thêm quyền. Không bật xuất bản chỉ để nhập trang.
+
+## Cấu hình bản chạy từ mã nguồn
 
 1. Chủ dự án tạo Meta App, bật use case Facebook Login / Page management phù hợp và khai báo chính xác HTTPS redirect URI.
 2. Sao chép `.env.example` thành `.env` (Windows local) hoặc tạo environment file có quyền hạn chế trên Ubuntu. Không commit `.env`.

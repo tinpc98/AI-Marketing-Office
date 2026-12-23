@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+[ -z "${DPKG_ROOT:-}" ] || exit 0
+[ "$1" = configure ] || exit 0
+[ -d /run/systemd/system ] || exit 0
+for bus in /run/user/[0-9]*/bus; do
+    [ -S "$bus" ] || continue
+    uid=$(basename "$(dirname "$bus")")
+    [ "$uid" != 0 ] || continue
+    user=$(getent passwd "$uid" | cut -d: -f1)
+    [ -n "$user" ] || continue
+    systemctl --user -M "$user@.host" daemon-reload || continue
+    if [ -n "${2:-}" ]; then
+        systemctl --user -M "$user@.host" try-restart ai-marketing-office.service
+    fi
+done

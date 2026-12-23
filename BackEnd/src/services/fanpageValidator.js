@@ -1,3 +1,6 @@
+import { facebookAvatar, facebookPageId, normalizeFacebookUrl, suggestFanpageId } from '../../../shared/facebook.js';
+export { normalizeFacebookUrl };
+
 const SLUG_RE = /^[a-z0-9][a-z0-9-]{1,48}$/;
 const ALLOWED_PAGE_STATUSES = ['active', 'sample', 'inactive'];
 
@@ -9,7 +12,7 @@ export function computeFanpageCompleteness(fp) {
     { key: 'hotline', label: 'Thông tin liên hệ xác nhận', ok: Boolean(fp.cta_rules?.verified_contacts?.length) },
     { key: 'logo', label: 'Logo & bản quyền logo', ok: Boolean(fp.logo?.rights_verified) },
     { key: 'brand_colors', label: 'Màu sắc thương hiệu', ok: Boolean(fp.brand_colors?.verified && fp.brand_colors?.primary) },
-    { key: 'tone', label: 'Giọng văn & phong cách', ok: Boolean(fp.tone?.voice?.trim()) },
+    { key: 'tone', label: 'Giọng văn & phong cách', ok: Boolean(String(fp.tone?.voice ?? '').trim()) },
     { key: 'offers', label: 'Sản phẩm / Giá / Ưu đãi', ok: Boolean(fp.offers?.verified) },
     { key: 'approved_sources', label: 'Nguồn thông tin chính thức', ok: Boolean(fp.approved_sources?.verified) },
     { key: 'suggested_times', label: 'Lịch đăng xác nhận', ok: Boolean(fp.suggested_times?.verified && fp.suggested_times?.slots?.length) }
@@ -22,13 +25,6 @@ export function computeFanpageCompleteness(fp) {
     total_checks: checks.length,
     missing_fields: missing
   };
-}
-
-export function normalizeFacebookUrl(url) {
-  if (!url || typeof url !== 'string') return null;
-  const trimmed = url.trim();
-  if (!trimmed) return null;
-  return trimmed.replace(/\/+$/, '').toLowerCase();
 }
 
 export function parseFanpagesCsv(csvText, topicLabelsMap = new Map()) {
@@ -71,7 +67,7 @@ export function parseFanpagesCsv(csvText, topicLabelsMap = new Map()) {
       raw[h] = cols[idx] ?? '';
     });
 
-    const topicCodes = (raw.topics || 'football')
+    const topicCodes = (raw.topics || '')
       .split(/[;|]/)
       .map((s) => s.trim())
       .filter(Boolean);
@@ -88,6 +84,7 @@ export function parseFanpagesCsv(csvText, topicLabelsMap = new Map()) {
       group: raw.group || 'Chung',
       status: raw.status || 'active',
       facebook_url: raw.facebook_url || null,
+      facebook_page_id: raw.facebook_page_id || null,
       topics: topicCodes.map((code) => ({ code, label: topicLabelsMap.get(code) ?? code })),
       tone: {
         language: 'vi',
@@ -129,6 +126,7 @@ export function fanpagesToCsv(fanpages) {
     'group',
     'status',
     'facebook_url',
+    'facebook_page_id',
     'topics',
     'hotline',
     'primary_color',
@@ -152,6 +150,7 @@ export function fanpagesToCsv(fanpages) {
         fp.group ?? 'Chung',
         fp.status ?? 'active',
         fp.facebook_url ?? '',
+        facebookPageId(fp) ?? '',
         topicsStr,
         hotline,
         fp.brand_colors?.primary ?? '',
@@ -168,145 +167,114 @@ export function fanpagesToCsv(fanpages) {
   return lines.join('\n');
 }
 
-export function validateAndNormalizeFanpage(input, existingTemplate, validTopicCodes = new Set()) {
-  const errors = [];
+const array = value => Array.isArray(value) ? value : [];
+const strings = value => array(value).filter(item => typeof item === 'string');
+const record = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+const text = value => typeof value === 'string' ? value.trim() : '';
+const sections = ['audience', 'service_area', 'tone', 'formatting_rules', 'cta_rules', 'footer',
+  'brand_colors', 'logo', 'approved_sources', 'suggested_times', 'review_rules', 'deduplication_rules', 'offers'];
+
+// Adapt legacy files in memory. Opening the list never rewrites the user's brand files.
+export function fanpageView(source) {
+  const fp = { ...source };
+  for (const key of sections) fp[key] = { ...record(source[key]) };
+  fp.name = text(fp.name);
+  fp.group = text(fp.group) || 'Chung';
+  fp.status ??= 'active';
+  fp.name_verified ??= false;
+  fp.timezone ||= 'Asia/Ho_Chi_Minh';
+  fp.facebook_url = normalizeFacebookUrl(source.facebook_url);
+  fp.facebook_page_id = facebookPageId(source);
+  fp.facebook_avatar_url = facebookAvatar(source.facebook_avatar_url);
+  fp.topics = (typeof source.topics === 'string' ? [source.topics] : array(source.topics)).flatMap(topic => {
+    const code = text(typeof topic === 'string' ? topic : topic?.code);
+    return code ? [{ ...record(topic), code, label: text(topic?.label) || code }] : [];
+  });
+  const scope = fp.footer.scope;
+  fp.footer.scope = scope === 'all' || strings(scope).includes('all') ? 'all'
+    : typeof scope === 'string' && scope ? [scope] : strings(scope);
+  fp.footer.text ??= '';
+  fp.footer.position ??= 'end';
+  fp.footer.exact_match ??= true;
+  fp.tone.language ||= 'vi';
+  fp.formatting_rules.max_hashtags ??= 5;
+  fp.formatting_rules.forbid_markdown_bold ??= false;
+  fp.formatting_rules.hashtags_before_footer ??= true;
+  for (const [section, keys] of [
+    [fp, ['prohibited_content']],
+    [fp.audience, ['segments']],
+    [fp.service_area, ['areas']],
+    [fp.formatting_rules, ['default_hashtags', 'forbidden_words']],
+    [fp.cta_rules, ['required_for_topics', 'cta_templates']],
+    [fp.approved_sources, ['domains', 'preferred_sources', 'blocked_sources']],
+    [fp.suggested_times, ['slots']]
+  ]) {
+    for (const key of keys) section[key] = strings(section[key]);
+  }
+  fp.cta_rules.verified_contacts = array(fp.cta_rules.verified_contacts).filter(c => c && typeof c === 'object');
+  fp.offers.items = array(fp.offers.items).filter(item => item && typeof item === 'object');
+  return fp;
+}
+
+export function duplicateFacebook(profile, others) {
+  const id = facebookPageId(profile);
+  const url = normalizeFacebookUrl(profile.facebook_url);
+  return others.find(other => (id && facebookPageId(other) === id)
+    || (url && normalizeFacebookUrl(other.facebook_url) === url));
+}
+
+export function validateAndNormalizeFanpage(input, existingTemplate, validTopicCodes = new Set(), reservedIds = new Set()) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) {
     return { ok: false, errors: ['Dữ liệu Fanpage không hợp lệ'] };
   }
-
-  const id = typeof input.id === 'string' ? input.id.trim().toLowerCase() : '';
-  if (!SLUG_RE.test(id)) {
-    errors.push('ID nội bộ phải gồm 2-49 ký tự chữ thường, số hoặc dấu gạch nối (ví dụ: fpt-football)');
+  const errors = [];
+  const base = existingTemplate ?? {};
+  const editing = base.id && base.status !== 'template' && base.id === input.id;
+  const name = text(input.name === undefined && editing ? base.name : input.name);
+  if (!name) errors.push('Tên Fanpage không được để trống');
+  const id = text(input.id).toLowerCase() || suggestFanpageId(name, reservedIds);
+  if (!SLUG_RE.test(id) || (input.id != null && typeof input.id !== 'string')) {
+    errors.push('ID nội bộ cần 2–49 ký tự chữ thường, số hoặc gạch nối, bắt đầu bằng chữ hoặc số.');
   }
-
-  const name = typeof input.name === 'string' ? input.name.trim() : '';
-  if (!name) {
-    errors.push('Tên Fanpage không được để trống');
+  const status = input.status ?? (editing ? base.status : null) ?? 'active';
+  if (!ALLOWED_PAGE_STATUSES.includes(status)) errors.push('Trạng thái Fanpage không hợp lệ');
+  const topics = input.topics === undefined && editing ? base.topics : input.topics;
+  const list = typeof topics === 'string' ? [topics] : topics ?? [];
+  if (!Array.isArray(list)) errors.push('Danh mục chủ đề không hợp lệ.');
+  for (const topic of array(list)) {
+    const code = text(typeof topic === 'string' ? topic : topic?.code);
+    if (!code || (validTopicCodes.size && !validTopicCodes.has(code))) errors.push('Mã chủ đề không hợp lệ trong knowledge/topics.json: ' + code);
   }
-
-  const status = input.status ?? 'active';
-  if (!ALLOWED_PAGE_STATUSES.includes(status)) {
-    errors.push(`Trạng thái Fanpage không hợp lệ (${ALLOWED_PAGE_STATUSES.join(', ')})`);
+  const max = input.formatting_rules?.max_hashtags;
+  if (max != null && (!Number.isInteger(max) || max < 0 || max > 30)) errors.push('Số lượng hashtag tối đa phải từ 0 đến 30');
+  const rawUrl = input.facebook_url === undefined && editing ? base.facebook_url : input.facebook_url;
+  const url = normalizeFacebookUrl(rawUrl);
+  if (input.facebook_url != null && String(input.facebook_url).trim() && !url) {
+    errors.push('URL Facebook không hợp lệ. Dùng facebook.com/ten.trang hoặc facebook.com/profile.php?id=123.');
   }
-
-  if (!Array.isArray(input.topics) || input.topics.length === 0) {
-    errors.push('Phải chọn ít nhất 1 chủ đề cho Fanpage');
-  } else {
-    for (const topic of input.topics) {
-      const code = typeof topic === 'string' ? topic : topic?.code;
-      if (!code || (validTopicCodes.size > 0 && !validTopicCodes.has(code))) {
-        errors.push(`Mã chủ đề "${code}" không hợp lệ với danh mục knowledge/topics.json`);
-      }
-    }
+  const suppliedId = input.facebook_page_id ?? input.meta_page_id ?? input.page_id;
+  if (suppliedId != null && suppliedId !== '' && (!/^[1-9]\d*$/.test(String(suppliedId))
+      || (typeof suppliedId !== 'string' && !Number.isSafeInteger(suppliedId)))) {
+    errors.push('Page ID Facebook phải là chuỗi chữ số.');
   }
+  const urlId = facebookPageId({ facebook_url: url });
+  if (suppliedId && urlId && String(suppliedId) !== urlId) errors.push('Page ID không khớp với URL Facebook.');
+  if (errors.length) return { ok: false, errors };
 
-  const maxHashtags = input.formatting_rules?.max_hashtags;
-  if (maxHashtags !== undefined && (typeof maxHashtags !== 'number' || maxHashtags < 0 || maxHashtags > 30)) {
-    errors.push('Số lượng hashtag tối đa phải từ 0 đến 30');
+  const merged = { ...base, ...input, schema_version: '2.0', id, name, status, topics: list,
+    facebook_url: url, facebook_page_id: urlId || (suppliedId && String(suppliedId))
+      || (editing && (url || input.facebook_url === undefined) ? facebookPageId(base) : null) };
+  for (const key of sections) merged[key] = { ...record(base[key]), ...record(input[key]) };
+  if (input.brand_colors && ('primary' in record(input.brand_colors) || 'secondary' in record(input.brand_colors))
+      && !input.brand_colors.palette) {
+    merged.brand_colors.palette = [merged.brand_colors.primary, merged.brand_colors.secondary].filter(Boolean);
   }
-
-  if (errors.length > 0) {
-    return { ok: false, errors };
-  }
-
-  const base = existingTemplate ? structuredClone(existingTemplate) : {};
-  const normalizedTopics = input.topics.map((t) =>
-    typeof t === 'string' ? { code: t, label: t } : { code: t.code, label: t.label || t.code }
-  );
-
-  const merged = {
-    ...base,
-    ...input,
-    schema_version: '2.0',
-    id,
-    name,
-    group: typeof input.group === 'string' && input.group.trim() ? input.group.trim() : (base.group || 'Chung'),
-    name_verified: Boolean(input.name_verified),
-    status,
-    facebook_url: input.facebook_url ? String(input.facebook_url).trim() : null,
-    timezone: input.timezone || 'Asia/Ho_Chi_Minh',
-    topics: normalizedTopics,
-    audience: {
-      ...(base.audience ?? {}),
-      ...(input.audience ?? {}),
-      verified: Boolean(input.audience?.verified)
-    },
-    tone: {
-      ...(base.tone ?? {}),
-      ...(input.tone ?? {}),
-      language: input.tone?.language || 'vi'
-    },
-    formatting_rules: {
-      ...(base.formatting_rules ?? {}),
-      ...(input.formatting_rules ?? {}),
-      forbid_markdown_bold: Boolean(input.formatting_rules?.forbid_markdown_bold),
-      hashtags_before_footer: input.formatting_rules?.hashtags_before_footer !== false,
-      max_hashtags: typeof input.formatting_rules?.max_hashtags === 'number' ? input.formatting_rules.max_hashtags : 5,
-      default_hashtags: Array.isArray(input.formatting_rules?.default_hashtags) ? input.formatting_rules.default_hashtags : [],
-      forbidden_words: Array.isArray(input.formatting_rules?.forbidden_words) ? input.formatting_rules.forbidden_words : []
-    },
-    cta_rules: {
-      ...(base.cta_rules ?? {}),
-      ...(input.cta_rules ?? {}),
-      required_for_topics: Array.isArray(input.cta_rules?.required_for_topics) ? input.cta_rules.required_for_topics : [],
-      verified_contacts: Array.isArray(input.cta_rules?.verified_contacts) ? input.cta_rules.verified_contacts : [],
-      cta_templates: Array.isArray(input.cta_rules?.cta_templates) ? input.cta_rules.cta_templates : []
-    },
-    footer: {
-      ...(base.footer ?? {}),
-      ...(input.footer ?? {}),
-      text: typeof input.footer?.text === 'string' ? input.footer.text : '',
-      scope: Array.isArray(input.footer?.scope) || input.footer?.scope === 'all' ? input.footer.scope : [],
-      position: 'end',
-      exact_match: true
-    },
-    brand_colors: {
-      ...(base.brand_colors ?? {}),
-      ...(input.brand_colors ?? {}),
-      verified: Boolean(input.brand_colors?.verified),
-      palette: [input.brand_colors?.primary, input.brand_colors?.secondary].filter(Boolean)
-    },
-    logo: {
-      ...(base.logo ?? {}),
-      ...(input.logo ?? {}),
-      rights_verified: Boolean(input.logo?.rights_verified)
-    },
-    approved_sources: {
-      ...(base.approved_sources ?? {}),
-      ...(input.approved_sources ?? {}),
-      verified: Boolean(input.approved_sources?.verified)
-    },
-    suggested_times: {
-      ...(base.suggested_times ?? {}),
-      ...(input.suggested_times ?? {}),
-      verified: Boolean(input.suggested_times?.verified)
-    },
-    review_rules: {
-      ...(base.review_rules ?? {}),
-      ...(input.review_rules ?? {}),
-      allowed_statuses: ['draft', 'blocked', 'ready_for_review']
-    },
-    deduplication_rules: {
-      ...(base.deduplication_rules ?? {}),
-      ...(input.deduplication_rules ?? {}),
-      check_within_run: true,
-      check_across_previous_runs: true,
-      scope: 'page',
-      normalize_whitespace_and_case: true
-    },
-    prohibited_content: Array.isArray(input.prohibited_content) ? input.prohibited_content : base.prohibited_content ?? [],
-    service_area: {
-      ...(base.service_area ?? {}),
-      ...(input.service_area ?? {}),
-      verified: Boolean(input.service_area?.verified)
-    },
-    offers: {
-      ...(base.offers ?? {}),
-      ...(input.offers ?? {}),
-      verified: Boolean(input.offers?.verified),
-      items: Array.isArray(input.offers?.items) ? input.offers.items : []
-    }
-  };
-
-  return { ok: true, value: merged };
+  merged.review_rules.allowed_statuses = ['draft', 'blocked', 'ready_for_review'];
+  merged.deduplication_rules = { ...merged.deduplication_rules, check_within_run: true,
+    check_across_previous_runs: true, scope: 'page', normalize_whitespace_and_case: true };
+  for (const key of ['page_id', 'meta_page_id', 'access_token', 'page_access_token', 'page_token_encrypted',
+    'completeness', 'post_count', 'examples_count']) delete merged[key];
+  const value = fanpageView(merged);
+  if (editing && input.facebook_url === undefined) value.facebook_url = base.facebook_url ?? null;
+  return { ok: true, value };
 }

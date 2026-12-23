@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { MarketingRepository } from './MarketingRepository.js';
 
-function createEmptyDb() {
+export function createEmptyDb() {
   return {
     schema_version: '2.1',
     _revision: 0,
@@ -86,7 +86,7 @@ export class JsonMarketingRepository extends MarketingRepository {
     const payload = {
       ...createEmptyDb(),
       ...nextState,
-      schema_version: '2.1',
+      schema_version: nextState.schema_version ?? '2.1',
       _revision: revision,
       updated_at: new Date().toISOString()
     };

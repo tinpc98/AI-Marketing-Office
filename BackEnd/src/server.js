@@ -1,3 +1,5 @@
+import http from 'node:http';
+import { once } from 'node:events';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -11,12 +13,19 @@ const dataDir = path.resolve(process.env.DATA_DIR || path.join(workspaceRoot, 'd
 const HOST = process.env.HOST || '127.0.0.1';
 const PORT = Number(process.env.PORT) || 3001;
 
+// Reserve the port before recovery, synchronization or any scheduler tick.
+const server = http.createServer();
+const starting = (_req, res) => res.writeHead(503).end();
+server.on('request', starting);
+server.listen(PORT, HOST);
+await once(server, 'listening');
+
 const { app } = await createApp({
   workspaceRoot,
   dataDir,
   autoSyncOnStartup: true
 });
 
-app.listen(PORT, HOST, () => {
-  console.log(`AI Marketing Office V3 Backend running at http://${HOST}:${PORT}`);
-});
+server.off('request', starting);
+server.on('request', app);
+console.log(`AI Marketing Office V3 Backend running at http://${HOST}:${PORT}`);

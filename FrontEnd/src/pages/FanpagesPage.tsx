@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Button,
@@ -23,7 +23,6 @@ import {
   message
 } from 'antd';
 import {
-  PlusOutlined,
   EditOutlined,
   CopyOutlined,
   EyeOutlined,
@@ -33,6 +32,7 @@ import {
   DownloadOutlined,
   SettingOutlined
 } from '@ant-design/icons';
+import { AddFanpage, ImportFacebookPages } from '../components/FanpageActions';
 import { api } from '../api/client';
 import type { ContentExampleItem, FanpageConfig, TopicItem } from '../types';
 
@@ -42,21 +42,37 @@ interface FanpagesPageProps {
 }
 
 function splitLines(text?: string): string[] {
-  return (text ?? '')
+  return (typeof text === 'string' ? text : '')
     .split(/\r?\n|,/)
     .map((s) => s.trim())
     .filter(Boolean);
 }
 
 function joinLines(arr?: string[]): string {
-  return (arr ?? []).join('\n');
+  return (Array.isArray(arr) ? arr : []).join('\n');
+}
+
+// Send only changed fields. A round trip through the form can otherwise flatten
+// custom offers, contacts, or formatting information from older profiles.
+function changedFields(original: Partial<FanpageConfig>, edited: Partial<FanpageConfig>) {
+  const patch: Record<string, unknown> = {};
+  for (const [key, next] of Object.entries(edited)) {
+    const prev = original[key as keyof FanpageConfig];
+    if (JSON.stringify(prev) === JSON.stringify(next)) continue;
+    if (next && typeof next === 'object' && !Array.isArray(next) && prev && typeof prev === 'object') {
+      patch[key] = Object.fromEntries(Object.entries(next).filter(([field, value]) =>
+        JSON.stringify(value) !== JSON.stringify(Reflect.get(prev, field))));
+    } else patch[key] = next;
+  }
+  return patch;
 }
 
 export const FanpagesPage: React.FC<FanpagesPageProps> = ({ refreshSignal, onDataChanged }) => {
   const [fanpages, setFanpages] = useState<FanpageConfig[]>([]);
   const [groups, setGroups] = useState<string[]>([]);
   const [topics, setTopics] = useState<TopicItem[]>([]);
-  const [template, setTemplate] = useState<FanpageConfig | null>(null);
+  const [reservedIds, setReservedIds] = useState<string[]>([]);
+  const initialValues = useRef<Record<string, unknown>>({});
   const [loading, setLoading] = useState(true);
   const [q, setQ] = useState('');
   const [topicFilter, setTopicFilter] = useState<string>('');
@@ -98,7 +114,7 @@ export const FanpagesPage: React.FC<FanpagesPageProps> = ({ refreshSignal, onDat
       ]);
       setFanpages(fpRes.fanpages);
       setGroups(fpRes.groups ?? []);
-      setTemplate(fpRes.template);
+      setReservedIds(fpRes.reserved_ids ?? fpRes.fanpages.map(fp => fp.id));
       setTopics(topicRes.topics);
     } catch (err) {
       message.error(err instanceof Error ? err.message : 'Lỗi tải danh sách Fanpage');
@@ -121,79 +137,31 @@ export const FanpagesPage: React.FC<FanpagesPageProps> = ({ refreshSignal, onDat
     }
   };
 
-  const openCreateModal = () => {
-    setEditingPage(null);
-    form.resetFields();
-    form.setFieldsValue({
-      id: '',
-      name: '',
-      group: 'Chung',
-      name_verified: false,
-      status: 'active',
-      facebook_url: '',
-      topic_codes: ['football'],
-      audience_summary: '',
-      audience_segments: '',
-      audience_verified: false,
-      service_areas: '',
-      service_area_verified: false,
-      hotline: '',
-      logo_path: '',
-      logo_rights_verified: false,
-      primary_color: template?.brand_colors?.primary || '#F37021',
-      secondary_color: template?.brand_colors?.secondary || '#FFFFFF',
-      font_family: template?.brand_colors?.font_family || 'Segoe UI / Be Vietnam Pro / sans-serif',
-      design_style: template?.brand_colors?.design_style || '',
-      brand_colors_verified: false,
-      voice: '',
-      post_length: template?.tone?.post_length || '120-260 từ',
-      headline_style: template?.tone?.headline_style || '',
-      cta_required_topics: [],
-      cta_templates: '',
-      cta_guidelines: '',
-      footer_text: '',
-      footer_scope: [],
-      forbid_markdown_bold: true,
-      hashtags_before_footer: true,
-      max_hashtags: 5,
-      default_hashtags: '',
-      forbidden_words: '',
-      prohibited_content: '',
-      offers_verified: false,
-      offers_validity: '',
-      offers_items_text: '',
-      approved_sources_verified: false,
-      approved_domains: '',
-      preferred_sources: '',
-      blocked_sources: '',
-      verification_rule: template?.approved_sources?.verification_rule || '',
-      posts_per_day: 1,
-      suggested_slots: '07:00\n11:30\n18:00',
-      active_days: ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'],
-      mix_promo: 20,
-      mix_evergreen: 50,
-      mix_news: 30,
-      suggested_times_verified: false,
-      notes: ''
-    });
-    setModalOpen(true);
+  const afterAdd = () => {
+    setQ('');
+    setTopicFilter('');
+    setStatusFilter('');
+    setGroupFilter('');
+    setIncompleteOnly(false);
+    onDataChanged();
   };
 
   const openEditModal = (fp: FanpageConfig) => {
     setEditingPage(fp);
+    form.resetFields();
     const primaryHotline = fp.cta_rules?.verified_contacts?.find((c) => c.type === 'hotline')?.value ?? '';
     const offersLines = (fp.offers?.items ?? [])
       .map((it) => `${it.type}|${it.name}|${it.price ?? ''}|${it.promotion ?? ''}|${it.verified ? 'verified' : 'unverified'}`)
       .join('\n');
 
-    form.setFieldsValue({
+    initialValues.current = {
       id: fp.id,
       name: fp.name,
       group: fp.group || 'Chung',
       name_verified: fp.name_verified,
       status: fp.status,
       facebook_url: fp.facebook_url ?? '',
-      topic_codes: fp.topics.map((t) => t.code),
+      topic_codes: (fp.topics ?? []).map(t => typeof t === 'string' ? t : t.code),
       audience_summary: fp.audience?.summary ?? '',
       audience_segments: joinLines(fp.audience?.segments),
       audience_verified: fp.audience?.verified ?? false,
@@ -202,8 +170,8 @@ export const FanpagesPage: React.FC<FanpagesPageProps> = ({ refreshSignal, onDat
       hotline: primaryHotline,
       logo_path: fp.logo?.path ?? '',
       logo_rights_verified: fp.logo?.rights_verified ?? false,
-      primary_color: fp.brand_colors?.primary ?? '#F37021',
-      secondary_color: fp.brand_colors?.secondary ?? '#FFFFFF',
+      primary_color: fp.brand_colors?.primary ?? '',
+      secondary_color: fp.brand_colors?.secondary ?? '',
       font_family: fp.brand_colors?.font_family ?? '',
       design_style: fp.brand_colors?.design_style ?? '',
       brand_colors_verified: fp.brand_colors?.verified ?? false,
@@ -214,7 +182,7 @@ export const FanpagesPage: React.FC<FanpagesPageProps> = ({ refreshSignal, onDat
       cta_templates: joinLines(fp.cta_rules?.cta_templates),
       cta_guidelines: fp.cta_rules?.guidelines ?? '',
       footer_text: fp.footer?.text ?? '',
-      footer_scope: fp.footer?.scope === 'all' ? ['all'] : fp.footer?.scope ?? [],
+      footer_scope: fp.footer?.scope === 'all' ? ['all'] : Array.isArray(fp.footer?.scope) ? fp.footer.scope : [],
       forbid_markdown_bold: fp.formatting_rules?.forbid_markdown_bold ?? false,
       hashtags_before_footer: fp.formatting_rules?.hashtags_before_footer !== false,
       max_hashtags: fp.formatting_rules?.max_hashtags ?? 5,
@@ -237,121 +205,128 @@ export const FanpagesPage: React.FC<FanpagesPageProps> = ({ refreshSignal, onDat
       mix_news: fp.suggested_times?.content_mix?.news ?? 30,
       suggested_times_verified: fp.suggested_times?.verified ?? false,
       notes: fp.notes ?? ''
-    });
+    };
+    form.setFieldsValue(initialValues.current);
     setModalOpen(true);
   };
 
   const handleSave = async () => {
     try {
-      const vals = await form.validateFields();
+      if (!editingPage) return;
+      await form.validateFields();
+      // Ant Design only validates mounted tabs. Preserve values from every unvisited tab.
+      const values = form.getFieldsValue(true);
       setSaving(true);
       const topicMap = new Map(topics.map((t) => [t.code, t.label]));
-      const offerItems = (vals.offers_items_text ?? '')
-        .split(/\r?\n/)
-        .map((line: string) => line.trim())
-        .filter(Boolean)
-        .map((line: string) => {
-          const [typeRaw, name, price, promotion, ver] = line.split('|').map((s) => s.trim());
-          return {
-            type: typeRaw === 'product' ? ('product' as const) : ('service' as const),
-            name: name || line,
-            price: price || undefined,
-            promotion: promotion || undefined,
-            verified: ver === 'verified'
-          };
-        });
+      const toPayload = (vals: typeof values) => {
+        const scope: string[] = Array.isArray(vals.footer_scope) ? vals.footer_scope : [];
+        const codes: string[] = Array.isArray(vals.topic_codes) ? vals.topic_codes : [];
+        const contacts = [...(editingPage.cta_rules?.verified_contacts ?? [])];
+        const index = contacts.findIndex(c => c.type === 'hotline');
+        const hotline = String(vals.hotline ?? '').trim();
+        if (index >= 0) contacts.splice(index, 1);
+        if (hotline) contacts.unshift({ type: 'hotline', value: hotline, label: 'Hotline liên hệ', verified: true });
+        const offerItems = (vals.offers_items_text ?? '')
+          .split(/\r?\n/)
+          .map((line: string) => line.trim())
+          .filter(Boolean)
+          .map((line: string) => {
+            const [typeRaw, name, price, promotion, ver] = line.split('|').map((s) => s.trim());
+            return {
+              type: typeRaw === 'product' ? ('product' as const) : ('service' as const),
+              name: name || line,
+              price: price || undefined,
+              promotion: promotion || undefined,
+              verified: ver === 'verified'
+            };
+          });
 
-      const payload: Partial<FanpageConfig> = {
-        id: vals.id.trim().toLowerCase(),
-        name: vals.name.trim(),
-        group: vals.group?.trim() || 'Chung',
-        name_verified: Boolean(vals.name_verified),
-        status: vals.status,
-        facebook_url: vals.facebook_url?.trim() || null,
-        timezone: 'Asia/Ho_Chi_Minh',
-        topics: (vals.topic_codes as string[]).map((c) => ({ code: c, label: topicMap.get(c) ?? c })),
-        audience: {
-          verified: Boolean(vals.audience_verified),
-          summary: vals.audience_summary?.trim() || null,
-          segments: splitLines(vals.audience_segments)
-        },
-        service_area: {
-          verified: Boolean(vals.service_area_verified),
-          areas: splitLines(vals.service_areas)
-        },
-        logo: {
-          path: vals.logo_path?.trim() || null,
-          rights_verified: Boolean(vals.logo_rights_verified),
-          usage_policy: editingPage?.logo?.usage_policy || 'Chỉ sử dụng logo khi có file gốc và xác nhận quyền sử dụng.'
-        },
-        brand_colors: {
-          primary: vals.primary_color?.trim() || null,
-          secondary: vals.secondary_color?.trim() || null,
-          font_family: vals.font_family?.trim() || undefined,
-          design_style: vals.design_style?.trim() || undefined,
-          verified: Boolean(vals.brand_colors_verified)
-        },
-        tone: {
-          language: 'vi',
-          voice: vals.voice?.trim() || '',
-          post_length: vals.post_length?.trim() || '',
-          headline_style: vals.headline_style?.trim() || ''
-        },
-        cta_rules: {
-          required_for_topics: vals.cta_required_topics ?? [],
-          verified_contacts: vals.hotline?.trim()
-            ? [{ type: 'hotline', value: vals.hotline.trim(), label: 'Hotline liên hệ', verified: true }]
-            : [],
-          cta_templates: splitLines(vals.cta_templates),
-          guidelines: vals.cta_guidelines?.trim() || ''
-        },
-        footer: {
-          text: vals.footer_text ?? '',
-          scope: (vals.footer_scope as string[]).includes('all') ? 'all' : vals.footer_scope ?? [],
-          position: 'end',
-          exact_match: true
-        },
-        formatting_rules: {
-          forbid_markdown_bold: Boolean(vals.forbid_markdown_bold),
-          hashtags_before_footer: Boolean(vals.hashtags_before_footer),
-          max_hashtags: Number(vals.max_hashtags ?? 5),
-          default_hashtags: splitLines(vals.default_hashtags),
-          forbidden_words: splitLines(vals.forbidden_words)
-        },
-        prohibited_content: splitLines(vals.prohibited_content),
-        offers: {
-          verified: Boolean(vals.offers_verified),
-          validity_period: vals.offers_validity?.trim() || null,
-          items: offerItems
-        },
-        approved_sources: {
-          verified: Boolean(vals.approved_sources_verified),
-          domains: splitLines(vals.approved_domains),
-          preferred_sources: splitLines(vals.preferred_sources),
-          blocked_sources: splitLines(vals.blocked_sources),
-          verification_rule: vals.verification_rule?.trim() || ''
-        },
-        suggested_times: {
-          verified: Boolean(vals.suggested_times_verified),
-          slots: splitLines(vals.suggested_slots),
-          posts_per_day: Number(vals.posts_per_day ?? 1),
-          active_days: vals.active_days ?? [],
-          content_mix: {
-            promo: Number(vals.mix_promo ?? 0),
-            evergreen: Number(vals.mix_evergreen ?? 0),
-            news: Number(vals.mix_news ?? 0)
-          }
-        },
-        notes: vals.notes?.trim() || ''
+        const payload: Partial<FanpageConfig> = {
+          id: vals.id.trim().toLowerCase(),
+          name: vals.name.trim(),
+          group: vals.group?.trim() || 'Chung',
+          name_verified: Boolean(vals.name_verified),
+          status: vals.status,
+          facebook_url: vals.facebook_url?.trim() || null,
+          timezone: 'Asia/Ho_Chi_Minh',
+          topics: codes.map((c) => ({ code: c, label: topicMap.get(c) ?? c })),
+          audience: {
+            verified: Boolean(vals.audience_verified),
+            summary: vals.audience_summary?.trim() || null,
+            segments: splitLines(vals.audience_segments)
+          },
+          service_area: {
+            verified: Boolean(vals.service_area_verified),
+            areas: splitLines(vals.service_areas)
+          },
+          logo: {
+            path: vals.logo_path?.trim() || null,
+            rights_verified: Boolean(vals.logo_rights_verified),
+            usage_policy: editingPage?.logo?.usage_policy || 'Chỉ sử dụng logo khi có file gốc và xác nhận quyền sử dụng.'
+          },
+          brand_colors: {
+            primary: vals.primary_color?.trim() || null,
+            secondary: vals.secondary_color?.trim() || null,
+            font_family: vals.font_family?.trim() || '',
+            design_style: vals.design_style?.trim() || '',
+            verified: Boolean(vals.brand_colors_verified)
+          },
+          tone: {
+            language: 'vi',
+            voice: vals.voice?.trim() || '',
+            post_length: vals.post_length?.trim() || '',
+            headline_style: vals.headline_style?.trim() || ''
+          },
+          cta_rules: {
+            required_for_topics: vals.cta_required_topics ?? [],
+            verified_contacts: contacts,
+            cta_templates: splitLines(vals.cta_templates),
+            guidelines: vals.cta_guidelines?.trim() || ''
+          },
+          footer: {
+            text: vals.footer_text ?? '',
+            scope: scope.includes('all') ? 'all' : scope,
+            position: 'end',
+            exact_match: true
+          },
+          formatting_rules: {
+            forbid_markdown_bold: Boolean(vals.forbid_markdown_bold),
+            hashtags_before_footer: Boolean(vals.hashtags_before_footer),
+            max_hashtags: Number(vals.max_hashtags ?? 5),
+            default_hashtags: splitLines(vals.default_hashtags),
+            forbidden_words: splitLines(vals.forbidden_words)
+          },
+          prohibited_content: splitLines(vals.prohibited_content),
+          offers: {
+            verified: Boolean(vals.offers_verified),
+            validity_period: vals.offers_validity?.trim() || null,
+            items: offerItems
+          },
+          approved_sources: {
+            verified: Boolean(vals.approved_sources_verified),
+            domains: splitLines(vals.approved_domains),
+            preferred_sources: splitLines(vals.preferred_sources),
+            blocked_sources: splitLines(vals.blocked_sources),
+            verification_rule: vals.verification_rule?.trim() || ''
+          },
+          suggested_times: {
+            verified: Boolean(vals.suggested_times_verified),
+            slots: splitLines(vals.suggested_slots),
+            posts_per_day: Number(vals.posts_per_day ?? 1),
+            active_days: vals.active_days ?? [],
+            content_mix: {
+              promo: Number(vals.mix_promo ?? 0),
+              evergreen: Number(vals.mix_evergreen ?? 0),
+              news: Number(vals.mix_news ?? 0)
+            }
+          },
+          notes: vals.notes?.trim() || ''
+        };
+        return payload;
       };
-
-      if (editingPage) {
-        await api.updateFanpage(editingPage.id, payload);
-        message.success(`Đã cập nhật Fanpage "${editingPage.id}"`);
-      } else {
-        await api.createFanpage(payload);
-        message.success(`Đã thêm Fanpage "${payload.id}"`);
-      }
+      const patch = changedFields(toPayload(initialValues.current), toPayload(values));
+      await api.updateFanpage(editingPage.id, patch);
+      message.success(`Đã cập nhật Fanpage "${editingPage.id}"`);
       setModalOpen(false);
       await loadData();
       onDataChanged();
@@ -442,8 +417,8 @@ export const FanpagesPage: React.FC<FanpagesPageProps> = ({ refreshSignal, onDat
       <Alert
         type="info"
         showIcon
-        message="Quản lý Bộ nhớ thương hiệu (Schema 2.0) — Hỗ trợ mở rộng 10–100 Fanpage"
-        description="Hỗ trợ phân nhóm, kiểm tra trùng ID/URL Facebook, nhập hàng loạt từ CSV/JSON, đánh giá mức độ hoàn thiện hồ sơ và lưu kho Content Examples riêng từng Fanpage."
+        message="Thêm Fanpage bằng tên hoặc nhập từ Facebook"
+        description="Chọn Sửa để thêm hotline, chủ đề và quy tắc nội dung. Cần chọn chủ đề phù hợp trước khi giao việc."
       />
 
       <Card>
@@ -501,9 +476,8 @@ export const FanpagesPage: React.FC<FanpagesPageProps> = ({ refreshSignal, onDat
             <Button icon={<DownloadOutlined />} href={api.getFanpageExportUrl('csv')}>
               Xuất CSV
             </Button>
-            <Button type="primary" icon={<PlusOutlined />} onClick={openCreateModal}>
-              Thêm Fanpage
-            </Button>
+            <ImportFacebookPages onAdded={afterAdd} />
+            <AddFanpage reservedIds={reservedIds} onAdded={afterAdd} />
           </Space>
         </div>
 
@@ -524,10 +498,13 @@ export const FanpagesPage: React.FC<FanpagesPageProps> = ({ refreshSignal, onDat
                       className="inline-block w-3 h-3 rounded-full border border-slate-200"
                       style={{ backgroundColor: fp.brand_colors?.primary || '#cbd5e1' }}
                     />
+                    {fp.facebook_avatar_url && <img alt="" width={32} height={32} referrerPolicy="no-referrer" className="rounded-full" src={fp.facebook_avatar_url} />}
                     {fp.name}
                     {!fp.name_verified && <Tag color="gold">Tên chưa xác nhận</Tag>}
                   </div>
                   <div className="text-xs text-slate-500 mt-0.5">
+                    {fp.facebook_url && <div><a href={fp.facebook_url} target="_blank" rel="noopener noreferrer">{fp.facebook_page_id ? 'Page ID ' + fp.facebook_page_id : 'Xem trên Facebook'}</a></div>}
+                    {!fp.facebook_url && fp.facebook_page_id && <div>Page ID {fp.facebook_page_id}</div>}
                     <span className="font-mono">ID: {fp.id}</span> · <Tag>{fp.group || 'Chung'}</Tag>
                   </div>
                 </div>
@@ -549,6 +526,7 @@ export const FanpagesPage: React.FC<FanpagesPageProps> = ({ refreshSignal, onDat
               title: 'Chủ đề',
               render: (_, fp) => (
                 <Space wrap size={[4, 4]}>
+                  {!fp.topics?.length && <Button size="small" type="link" onClick={() => openEditModal(fp)}>Thêm chủ đề</Button>}
                   {(fp.topics ?? []).map((t) => (
                     <Tag key={t.code} color="orange">
                       {t.label} ({t.code})
@@ -796,14 +774,15 @@ export const FanpagesPage: React.FC<FanpagesPageProps> = ({ refreshSignal, onDat
       <Modal
         width={880}
         open={modalOpen}
-        title={editingPage ? `Chỉnh sửa Fanpage: ${editingPage.id}` : 'Thêm Fanpage mới (Schema 2.0)'}
+        title={`Chỉnh sửa Fanpage · ${editingPage?.id ?? ''}`}
         onCancel={() => setModalOpen(false)}
         onOk={handleSave}
         confirmLoading={saving}
-        okText={editingPage ? 'Lưu thay đổi' : 'Tạo Fanpage'}
+        okText="Lưu thay đổi"
       >
         <Form form={form} layout="vertical" size="small">
           <Tabs
+            key={editingPage?.id}
             items={[
               {
                 key: 'general',
@@ -813,7 +792,7 @@ export const FanpagesPage: React.FC<FanpagesPageProps> = ({ refreshSignal, onDat
                     <Form.Item name="id" label="ID nội bộ (slug)" rules={[{ required: true }]}>
                       <Input disabled={Boolean(editingPage)} placeholder="vd: fpt-cong-nghe" />
                     </Form.Item>
-                    <Form.Item name="name" label="Tên Fanpage" rules={[{ required: true }]}>
+                    <Form.Item name="name" label="Tên Fanpage" rules={[{ required: true, whitespace: true }]}>
                       <Input placeholder="Tên chính thức hoặc tên nháp" />
                     </Form.Item>
                     <Form.Item name="group" label="Nhóm Fanpage">
@@ -837,7 +816,7 @@ export const FanpagesPage: React.FC<FanpagesPageProps> = ({ refreshSignal, onDat
                     <Form.Item name="hotline" label="Hotline xác nhận">
                       <Input placeholder="vd: 0342.582.999" />
                     </Form.Item>
-                    <Form.Item name="topic_codes" label="Danh mục chủ đề" rules={[{ required: true }]}>
+                    <Form.Item name="topic_codes" label="Danh mục chủ đề">
                       <Select mode="multiple" options={topics.map((t) => ({ value: t.code, label: `${t.label} (${t.code})` }))} />
                     </Form.Item>
                     <Form.Item name="audience_summary" label="Đối tượng khách hàng">

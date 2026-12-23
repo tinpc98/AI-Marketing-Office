@@ -2,14 +2,43 @@
 
 Cập nhật lần cuối: 2026-12-23 (Asia/Ho_Chi_Minh). Nền code trước đợt này là commit `cb9a4fb` trên nhánh local `main`.
 
-## Tóm tắt nghiệm thu
+## Quản lý Fanpage và gói Ubuntu 3.0.2 ngày 23/12/2026
+
+| Hạng mục | Trạng thái | Phạm vi |
+|---|---|---|
+| Tạo và sửa Fanpage | PASS | Tái hiện lỗi `footer_scope` trên 3.0.1. Thử trực tiếp trên Chrome headless của Ubuntu 24.04.4 với gói 3.0.2. Đã tạo bằng tên, kiểm tra ID, chuẩn hóa URL, chặn trùng, sửa hotline, chủ đề, chân bài và hồ sơ cũ. |
+| Bộ cài và nâng cấp | PASS | Đúng tệp trong release. Cài mới và nâng cấp cách ly qua dpkg từ 3.0.1, systemd user, kiểm tra dữ liệu, sao lưu, phục hồi, gỡ và đối chiếu SHA-256. [Biên bản kiểm thử](UBUNTU-3.0.2.md). |
+| Kiểm tra mã | PASS | 58/58 bài kiểm thử tự động, lint và build frontend. Vite cảnh báo một tệp JS lớn 515,32 kB. |
+| Nhập nhiều Page qua Meta | PARTIAL | Đã triển khai nút kết nối, hướng dẫn cấu hình, cấp quyền đọc, chọn và xác nhận nhập. Thử API bằng dữ liệu kiểm thử, đã kiểm tra màn hình thiếu cấu hình trên Ubuntu. Chưa kết nối tài khoản thật hoặc đăng bài. |
+| Cài trên hệ thống đang dùng | PARTIAL | APT mô phỏng nhận nâng cấp. Không thay gói 3.0.1 đang vận hành. Chưa kiểm tra script quản trị toàn hệ thống hay reboot bản 3.0.2. |
+
+## Khắc phục bộ cài Ubuntu 3.0.1 ngày 23/12/2026
+
+- **BLOCKED** cho tệp DEB 3.0.0 hiện có. Đã tái hiện lỗi APT, phát hiện chuyển đổi UTF-8 và CRLF sau bước build. Tệp được cách ly, giữ nguyên nội dung.
+- **PASS** trong phạm vi kiểm tra tệp và chạy cách ly gói 3.0.1. Xác minh SHA-256 tại `release/` trước và sau thử nghiệm, dpkg cài mới, GIO mở React, systemd user chạy Backend và Scheduler. [Báo cáo và bằng chứng](UBUNTU-3.0.1.md).
+- **PARTIAL** cho cài toàn máy. APT đã mô phỏng thành công. Chưa chạy sudo apt install trên máy chính, hook quản trị hoặc reboot.
+
+## Bổ sung 23/12/2026 — đóng gói desktop
+
+Các kết quả bên dưới cập nhật riêng cho desktop. [Biên bản nghiệm thu](DESKTOP-ACCEPTANCE.md) ghi rõ môi trường, bằng chứng và phần chưa thử.
+
+| Hạng mục | Trạng thái | Phạm vi |
+|---|---|---|
+| Build desktop 3.0.0 | PASS | NSIS x64 và DEB amd64, kiểm tra SHA-256, dependency cài sạch. Lint và build đạt, Vite cảnh báo 515,15 kB. 50/50 test tự động trên Ubuntu. |
+| Windows thực tế | TODO | Chưa có máy Windows nghiệm thu bộ cài, UAC, khởi động cùng máy, nâng cấp và gỡ. |
+| Ubuntu 24.04.4 | PARTIAL | dpkg dùng root cách ly, systemd user thật với đường dẫn tạm, GIO và Chrome headless, backup trong React, PNG 1080 × 1080. Chưa thử APT toàn hệ thống, linger và reboot. |
+| Vận hành nền | PARTIAL | Worker khởi động, chống chạy trùng, pause/restart, phục hồi sau lỗi, đóng giao diện và dừng an toàn đã qua kiểm thử cách ly. Chưa chạy tác vụ xuất bản thật. |
+| Phục hồi và migration | PASS | So sánh 22 tệp từ bản sao workspace và cấu trúc dữ liệu sau chuyển 2.1 → 3.0 trong thư mục tạm. Gỡ gói cách ly giữ kho dữ liệu. |
+| Codex và Meta | PARTIAL | Đã thử Manual, CLI version/login/help tại môi trường phát triển và trường hợp CLI chưa có trong dịch vụ. Không chạy lại job thật và không gửi Graph API thật. |
+
+## Tóm tắt nghiệm thu trước khi đóng gói
 
 - Đã bổ sung luồng Meta OAuth/TokenVault/Graph client, publishing service, scheduler, UI kết nối Meta, lịch lô, trạng thái xuất bản và Poster Studio lưu PNG vào Media Library. Các đường đi này được kiểm tra tự động với mock; Meta và Chromium thật chưa được nối/chạy.
 - Kiểm tra Windows: `npm test` 48/48, lint PASS, TypeScript/Vite build PASS. Chunk lớn nhất 510.05 kB minified vẫn vượt cảnh báo 500 kB.
 - Một lần chạy Codex CLI thật được người dùng duyệt đã thất bại trước khi app-server khởi động do `Access is denied` dưới `%CODEX_HOME%\tmp\arg0-windows`. Không có bài hoặc output run; không thử lần hai.
 - Không kết nối Meta, không phê duyệt/xuất bản Facebook và không triển khai Internet.
 
-## Trạng thái theo giai đoạn
+## Trạng thái theo giai đoạn trước khi đóng gói
 
 | Phase | Trạng thái | Ghi chú |
 |---|---|---|
@@ -29,7 +58,7 @@ Cập nhật lần cuối: 2026-12-23 (Asia/Ho_Chi_Minh). Nền code trước đ
 
 Chi tiết lệnh và giới hạn kiểm thử ở [TEST-REPORT.md](TEST-REPORT.md). Cấu hình Codex và lỗi lần chạy thật ở [CODEX-SETUP.md](CODEX-SETUP.md). Hướng dẫn Ubuntu ở [DEPLOYMENT-UBUNTU.md](DEPLOYMENT-UBUNTU.md).
 
-## Phân loại kết quả
+## Phân loại kết quả trước khi đóng gói
 
 ### A. Đã kiểm chứng
 

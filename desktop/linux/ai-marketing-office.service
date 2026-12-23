@@ -1,0 +1,20 @@
+[Unit]
+Description=AI Marketing Office - Backend and Scheduler
+ConditionPathExists=%h/.local/share/ai-marketing-office/enabled
+StartLimitIntervalSec=60
+StartLimitBurst=6
+
+[Service]
+Type=exec
+WorkingDirectory=/opt/ai-marketing-office
+ExecStart=/opt/ai-marketing-office/node /opt/ai-marketing-office/BackEnd/src/desktop.js
+Environment=NODE_ENV=production TZ=Asia/Ho_Chi_Minh
+UMask=0077
+Restart=on-failure
+RestartSec=2
+RestartPreventExitStatus=73
+KillMode=mixed
+TimeoutStopSec=25min
+
+[Install]
+WantedBy=default.target

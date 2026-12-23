@@ -1,9 +1,12 @@
+import { IMPORT_PERMISSIONS, readMetaAuthorization } from './MetaOAuthService.js';
 import { MetaGraphError } from './MetaGraphClient.js';
 
 function publicPage(page) {
   return {
     page_id: page.page_id,
     name: page.name,
+    facebook_url: page.facebook_url ?? null,
+    facebook_avatar_url: page.facebook_avatar_url ?? null,
     category: page.category ?? null,
     tasks: page.tasks ?? [],
     status: page.status ?? 'available',
@@ -36,7 +39,10 @@ export class MetaConnectionService {
       ? 'not_configured'
       : !connection
         ? 'not_connected'
-        : connection.status ?? 'connected';
+        : connection.user_token_expires_at && Date.parse(connection.user_token_expires_at) <= Date.now()
+          ? 'token_expired' : connection.status ?? 'connected';
+    const canImport = ['connected', 'missing_permissions'].includes(status)
+      && IMPORT_PERMISSIONS.every(permission => connection?.granted_permissions?.includes(permission));
     return {
       status,
       configured: config.configured,
@@ -46,43 +52,33 @@ export class MetaConnectionService {
       missing_permissions: connection?.missing_permissions ?? [],
       connected_at: connection?.connected_at ?? null,
       last_verified_at: connection?.last_verified_at ?? null,
-      pages: state.pages.map(publicPage)
+      can_import: canImport,
+      pages: canImport ? state.pages.map(publicPage) : []
     };
   }
 
-  async verify() {
+  async verify({ checkLinked = true } = {}) {
     const state = await this.repository.getState();
-    if (!state.connection) return this.getStatus();
-    let status = 'connected';
-    let message = 'Meta connection verified.';
+    if (!state.connection || !this.oauthService.configurationStatus().configured) return this.getStatus();
+    let latest;
     try {
       const userToken = this.tokenVault.open(state.connection.user_token_encrypted);
-      const profile = await this.graphClient.request('me', { token: userToken, params: { fields: 'id,name' } });
-      if (String(profile.id) !== String(state.connection.user_id)) throw new Error('Meta user identity changed. Reconnect the account.');
-      for (const page of state.pages.filter((item) => item.linked_profile_id)) {
-        try {
-          const token = this.tokenVault.open(page.page_token_encrypted);
-          await this.pageService.getDetails(page.page_id, token);
-        } catch (error) {
-          if (error instanceof MetaGraphError && error.is_permission_error) {
-            status = 'missing_permissions';
-            message = 'A linked Page is missing required permissions.';
-            break;
-          }
-          throw error;
+      latest = await readMetaAuthorization(this, userToken, state.connection.user_id);
+      if (checkLinked && latest.connection.status === 'connected') {
+        const linked = new Set(state.pages.filter(p => p.linked_profile_id).map(p => p.page_id));
+        for (const page of latest.pages.filter(p => linked.has(p.page_id))) {
+          await this.pageService.getDetails(page.page_id, this.tokenVault.open(page.page_token_encrypted));
         }
       }
     } catch (error) {
-      status = authFailureStatus(error) ?? 'connection_error';
-      message = error.message;
-    }
-    await this.repository.updateState((draft) => {
-      if (draft.connection) {
-        draft.connection.status = status;
+      await this.repository.updateState(draft => {
+        if (draft.revision !== state.revision || !draft.connection) throw new Error('Phiên Meta đã thay đổi.');
+        draft.connection.status = authFailureStatus(error) ?? 'connection_error';
         draft.connection.last_verified_at = new Date().toISOString();
-        draft.connection.last_error = status === 'connected' ? null : message;
-      }
-    });
+      });
+      return this.getStatus();
+    }
+    await this.repository.saveConnection({ ...state.connection, ...latest.connection }, latest.pages, state.revision);
     return this.getStatus();
   }
 

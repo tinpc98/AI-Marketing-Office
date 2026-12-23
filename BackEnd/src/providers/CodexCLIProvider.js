@@ -162,6 +162,7 @@ export class CodexCLIProvider extends BaseAIProvider {
       name: 'Codex CLI (ChatGPT Plan)',
       mode: 'cli'
     });
+    this.verifyExec = options.verifyExec ?? false;
     this.resolveCodexEntry = options.resolveCodexEntry ?? defaultResolveCodexEntry;
     this.runProbe = options.runProbe ?? defaultRunProbe;
     this.spawnProcess = options.spawnProcess ?? ((exe, args, opts) => spawn(exe, args, opts));
@@ -236,6 +237,19 @@ export class CodexCLIProvider extends BaseAIProvider {
       };
     }
 
+    if (this.verifyExec) {
+      const probe = await this.runProbe(resolved.executable, [...resolved.prefixArgs, 'exec', '--help'], 6000, this.childEnv);
+      const flags = ['--sandbox', 'workspace-write', '--skip-git-repo-check', '--ephemeral', '--cd', '--json', '--output-last-message'];
+      if (probe.code !== 0 || !flags.every(flag => (probe.stdout + probe.stderr).includes(flag))) {
+        return {
+          provider_id: this.id, name: this.name, mode: this.mode, installed: true, authenticated: true,
+          ready: false, version, auth_method: 'chatgpt', requires_paid_api: false,
+          auth_status: 'CLI không tương thích',
+          guidance: 'Không xác minh được các tùy chọn codex exec. Kiểm tra bản CLI chính thức hoặc dùng Manual Antigravity.'
+        };
+      }
+    }
+
     return {
       provider_id: this.id,
       name: this.name,
@@ -271,6 +285,9 @@ export class CodexCLIProvider extends BaseAIProvider {
       };
     }
 
+    if (!health.ready) {
+      return { ok: false, next_status: 'failed', error_code: 'CODEX_INCOMPATIBLE', message: health.guidance };
+    }
     const safeSandbox = assertWithinSandboxRoot(sandboxesRoot, sandboxDir);
     const resolved = this.resolveCodexEntry();
     const lastMsgFile = path.join(safeSandbox, 'codex-last-message.md');

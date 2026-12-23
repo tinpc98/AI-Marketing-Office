@@ -129,7 +129,15 @@ export class MetaGraphClient {
   }
 
   async getManagedPages(userToken, { after } = {}) {
-    return this.request('me/accounts', { token: userToken, params: { fields: 'id,name,category,access_token,tasks', limit: 100, after } });
+    const fields = 'id,name,category,access_token,tasks';
+    const list = selection => this.request('me/accounts', { token: userToken, params: { fields: selection, limit: 100, after } });
+    try {
+      return await list(fields + ',link,picture');
+    } catch (error) {
+      // Some grants allow listing pages but not reading all optional fields.
+      if (!error.is_permission_error && Number(error.meta_code) !== 100) throw error;
+      return list(fields);
+    }
   }
 
   getPage(pageId, pageToken) {

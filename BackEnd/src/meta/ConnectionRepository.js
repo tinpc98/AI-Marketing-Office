@@ -79,11 +79,19 @@ export class ConnectionRepository {
     });
   }
 
-  async saveConnection(connection, pages) {
+  async saveConnection(connection, pages, expectedRevision) {
     return this.updateState((state) => {
-      const oldById = new Map(state.pages.map((page) => [page.page_id, page]));
+      if (expectedRevision !== undefined && state.revision !== expectedRevision) {
+        throw new Error('Phiên kết nối đã thay đổi. Hãy tải lại danh sách.');
+      }
+      // Only keep the local mapping when Meta no longer returns a page, never a revoked token.
+      const links = new Map(Object.entries(state.profile_links ?? {}));
+      for (const page of state.pages) {
+        if (page.linked_profile_id) links.set(page.page_id, page.linked_profile_id);
+      }
+      state.profile_links = Object.fromEntries(links);
       state.connection = connection;
-      state.pages = pages.map((page) => ({ ...page, linked_profile_id: oldById.get(page.page_id)?.linked_profile_id ?? null }));
+      state.pages = pages.map((page) => ({ ...page, linked_profile_id: links.get(page.page_id) ?? null }));
     });
   }
 
@@ -91,6 +99,9 @@ export class ConnectionRepository {
     return this.updateState((state) => {
       const page = state.pages.find((item) => item.page_id === pageId);
       if (!page) throw new Error('Meta Page chưa được cấp quyền hoặc đã bị gỡ khỏi danh sách.');
+      if (page.linked_profile_id && page.linked_profile_id !== profileId) {
+        throw new Error('Page ID đã liên kết với hồ sơ khác.');
+      }
       if (state.pages.some((item) => item.page_id !== pageId && item.linked_profile_id === profileId)) {
         throw new Error('Hồ sơ local đã được liên kết với một Meta Page khác.');
       }
@@ -101,6 +112,7 @@ export class ConnectionRepository {
   async disconnect() {
     return this.updateState((state) => {
       state.pending_oauth = [];
+      state.profile_links = {};
       state.connection = null;
       state.pages = [];
     });

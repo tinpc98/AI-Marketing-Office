@@ -18,3 +18,10 @@ FrontEnd/node_modules/
 FrontEnd/dist/
 .DS_Store
 Thumbs.db
+
+release/*.deb
+release/*.exe
+release/SHA256SUMS
+.build-tools/
+release/*.deb.sha256
+release/quarantine/

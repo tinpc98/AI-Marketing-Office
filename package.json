@@ -1,6 +1,6 @@
 {
   "name": "ai-marketing-office-v3",
-  "version": "3.0.0",
+  "version": "3.0.2",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,11 +8,14 @@
     "test": "npm run test:v1 && npm run test:backend && npm run test:deployment",
     "test:v1": "node --test scripts/check.test.mjs",
     "test:backend": "npm --prefix BackEnd test",
-    "test:deployment": "node --test scripts/deployment.test.mjs",
+    "test:deployment": "node --test scripts/deployment.test.mjs scripts/desktop-unit.test.mjs",
     "lint": "npm --prefix FrontEnd run lint",
     "build": "npm --prefix FrontEnd run build",
     "backup": "node scripts/backup.mjs",
     "restore": "node scripts/restore.mjs",
-    "scheduler:preflight": "node scripts/scheduler-preflight.mjs"
+    "scheduler:preflight": "node scripts/scheduler-preflight.mjs",
+    "release": "node desktop/build.mjs",
+    "test:desktop": "node scripts/desktop-smoke.mjs release/ai-marketing-office_3.0.2_amd64.deb --fresh --upgrade-from release/ai-marketing-office_3.0.1_amd64.deb",
+    "release:ubuntu": "node desktop/build.mjs --ubuntu-only"
   }
 }

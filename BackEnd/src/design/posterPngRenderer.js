@@ -31,6 +31,13 @@ function executableCandidates() {
 
 export function resolveHeadlessBrowser({ browserPath = process.env.CHROME_BIN, env = process.env } = {}) {
   const candidates = browserPath ? [browserPath] : [];
+  if (process.platform === 'win32') {
+    for (const base of [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA].filter(Boolean)) {
+      candidates.push(path.join(base, 'Microsoft/Edge/Application/msedge.exe'),
+        path.join(base, 'Google/Chrome/Application/chrome.exe'),
+        path.join(base, 'Chromium/Application/chrome.exe'));
+    }
+  }
   const pathEntries = String(env.PATH ?? '').split(path.delimiter).filter(Boolean);
   for (const name of executableCandidates()) {
     for (const entry of pathEntries) candidates.push(path.join(entry, name));

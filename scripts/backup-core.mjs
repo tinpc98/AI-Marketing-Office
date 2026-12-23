@@ -142,7 +142,7 @@ export function pruneBackups(backupDir, keep = 30) {
   return expired.length;
 }
 
-function readAndVerifyBackup(sourceDir) {
+export function readAndVerifyBackup(sourceDir) {
   const source = path.resolve(sourceDir);
   assertNoSymlinks(path.dirname(source), path.basename(source));
   const manifestPath = path.join(source, 'manifest.json');

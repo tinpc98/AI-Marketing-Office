@@ -175,7 +175,7 @@ export const api = {
     if (params?.group) sp.set('group', params.group);
     if (params?.incomplete) sp.set('incomplete', 'true');
     const qs = sp.toString();
-    return request<{ fanpages: FanpageConfig[]; groups: string[]; template: FanpageConfig | null }>(
+    return request<{ fanpages: FanpageConfig[]; groups: string[]; reserved_ids: string[]; template: FanpageConfig | null }>(
       `/api/fanpages${qs ? `?${qs}` : ''}`
     );
   },
@@ -345,7 +345,10 @@ export const api = {
   }),
   getSettings: () => request<SettingsData>('/api/settings'),
   getMetaStatus: () => request<MetaConnectionStatus>('/api/meta/status'),
-  startMetaOAuth: () => request<{ authorization_url: string }>('/api/meta/oauth/start'),
+  startMetaOAuth: (forFanpages = false) => request<{ authorization_url: string }>('/api/meta/oauth/start' + (forFanpages ? '?for=fanpages' : '')),
+  importMetaPages: (page_ids: string[]) => request<{ imported_count: number; imported: FanpageConfig[] }>('/api/meta/pages/import', {
+    method: 'POST', body: JSON.stringify({ page_ids, confirmed: true })
+  }),
   verifyMeta: () => request<MetaConnectionStatus>('/api/meta/verify', { method: 'POST' }),
   linkMetaPage: (pageId: string, localProfileId: string) => request<MetaConnectionStatus>(`/api/meta/pages/${encodeURIComponent(pageId)}/link`, {
     method: 'POST',

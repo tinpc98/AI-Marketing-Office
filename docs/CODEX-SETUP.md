@@ -1,6 +1,12 @@
 # Thiết lập Codex CLI
 
-## Trạng thái kiểm tra
+## Bản desktop
+
+Cài CLI theo [hướng dẫn Codex](https://developers.openai.com/codex/cli/) nếu muốn dùng. Người dùng tự đăng nhập bằng ChatGPT theo [hướng dẫn xác thực](https://developers.openai.com/codex/auth/). Ứng dụng không quản lý phiên tài khoản. Node đóng gói chỉ dùng cho ứng dụng. Nếu chọn cách cài qua npm, cần npm riêng. Không phụ thuộc vào đường dẫn extension trong IDE.
+
+CLI cần có trong PATH của dịch vụ, chẳng hạn `~/.local/bin` của tài khoản Ubuntu. Windows hỗ trợ cả bản npm tại `%APPDATA%\npm`. Sau khi sửa PATH có thể cần đăng nhập lại phiên hệ điều hành. Mở **Quản lý dịch vụ → Làm mới**. Bản desktop kiểm tra phiên bản, phương thức đăng nhập và cờ cần thiết của [codex exec](https://developers.openai.com/codex/noninteractive/) qua `--help`. Khi không tương thích, chọn Manual Antigravity. Kiểm tra này chưa chứng minh thực thi một job hoàn chỉnh.
+
+## Trạng thái kiểm tra trước khi đóng gói
 
 Ngày 2026-12-23, `codex --version` trả về `codex-cli 0.179.0`; `codex login status` và backend health probe xác nhận đăng nhập ChatGPT. Một lần chạy thật đã được người dùng xác nhận qua job `JOB-20261223-001-882303f0` (task `MKT-20261223-001-882303f0`, run `run-20261223-001-882303f0`). Lệnh `codex exec` khởi chạy nhưng thoát mã 1 trước khi tạo thư mục run. CLI ghi `Access is denied` khi khởi tạo app-server và tạo alias tạm dưới `%CODEX_HOME%\tmp\arg0-windows`. Job được ghi nhận `failed` với `CODEX_EXIT_NONZERO`; không có nội dung được tạo hoặc đồng bộ. Không chạy lại vì phê duyệt chỉ cho phép đúng một lần.
 

@@ -1,8 +1,9 @@
 import crypto from 'node:crypto';
 
+export const IMPORT_PERMISSIONS = ['pages_show_list', 'pages_read_engagement'];
+
 export const REQUIRED_META_PERMISSIONS = [
-  'pages_show_list',
-  'pages_read_engagement',
+  ...IMPORT_PERMISSIONS,
   'pages_read_user_content',
   'pages_manage_posts',
   'read_insights'
@@ -47,15 +48,16 @@ export class MetaOAuthService {
       redirect_uri_configured: redirectValid,
       token_encryption_configured: encryptionConfigured,
       graph_api_version: this.config.graphVersion,
+      import_permissions: [...IMPORT_PERMISSIONS],
       required_permissions: [...REQUIRED_META_PERMISSIONS],
       status: configured ? 'configured' : 'not_configured',
       reason: configured ? null : 'Cần Meta App ID, App Secret, HTTPS Redirect URI hợp lệ và khóa mã hóa token 32-byte.'
     };
   }
 
-  async createAuthorizationUrl() {
+  async createAuthorizationUrl(forFanpages = false) {
     if (!this.configurationStatus().configured) throw new Error('Meta OAuth chưa được cấu hình an toàn.');
-    const state = crypto.randomBytes(32).toString('base64url');
+    const state = (forFanpages ? 'pages.' : '') + crypto.randomBytes(32).toString('base64url');
     const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
     const stateHash = crypto.createHash('sha256').update(state).digest('hex');
     await this.repository.savePendingOAuth(stateHash, expiresAt);
@@ -64,7 +66,8 @@ export class MetaOAuthService {
     url.searchParams.set('redirect_uri', this.config.redirectUri);
     url.searchParams.set('response_type', 'code');
     url.searchParams.set('state', state);
-    url.searchParams.set('scope', this.config.scopes.join(','));
+    url.searchParams.set('scope', (forFanpages ? IMPORT_PERMISSIONS : this.config.scopes).join(','));
+    if (forFanpages) url.searchParams.set('auth_type', 'rerequest');
     return url.toString();
   }
 
@@ -91,33 +94,37 @@ export class MetaOAuthService {
     const userToken = tokenResponse.access_token;
     if (typeof userToken !== 'string') throw new Error('Meta did not return a long-lived access token.');
 
-    const profile = await this.graphClient.request('me', { token: userToken, params: { fields: 'id,name' } });
-    const permissionResponse = await this.graphClient.request('me/permissions', { token: userToken });
-    const grantedPermissions = (permissionResponse.data ?? [])
-      .filter((entry) => entry.status === 'granted')
-      .map((entry) => String(entry.permission));
-    const missingPermissions = REQUIRED_META_PERMISSIONS.filter((permission) => !grantedPermissions.includes(permission));
-    let managedPages = [];
-    if (grantedPermissions.includes('pages_show_list')) managedPages = await this.pageService.listManagedPages(userToken);
-
+    const { connection, pages } = await readMetaAuthorization(this, userToken);
     await this.repository.saveConnection({
-      status: missingPermissions.length ? 'missing_permissions' : 'connected',
-      user_id: String(profile.id ?? ''),
-      user_name: String(profile.name ?? ''),
+      ...connection,
       user_token_encrypted: this.tokenVault.seal(userToken),
       user_token_expires_at: expiryFromResponse(tokenResponse),
-      granted_permissions: grantedPermissions,
-      missing_permissions: missingPermissions,
-      connected_at: new Date().toISOString(),
-      last_verified_at: new Date().toISOString()
-    }, managedPages.map((page) => ({
-      page_id: page.page_id,
-      name: page.name,
-      category: page.category,
-      tasks: page.tasks,
-      page_token_encrypted: this.tokenVault.seal(page.page_access_token),
-      status: this.pageService.hasCreateContentTask(page) ? 'available' : 'missing_page_task'
-    })));
-    return { status: missingPermissions.length ? 'missing_permissions' : 'connected', missing_permissions: missingPermissions, page_count: managedPages.length };
+      connected_at: new Date().toISOString()
+    }, pages);
+    return { status: connection.status, missing_permissions: connection.missing_permissions, page_count: pages.length };
   }
+}
+
+export async function readMetaAuthorization({ graphClient, pageService, tokenVault }, userToken, expectedUser) {
+  const profile = await graphClient.request('me', { token: userToken, params: { fields: 'id,name' } });
+  if (!profile.id || (expectedUser && String(profile.id) !== String(expectedUser))) {
+    throw new Error('Tài khoản Meta đã thay đổi. Hãy kết nối lại.');
+  }
+  const permissionResponse = await graphClient.request('me/permissions', { token: userToken });
+  const granted = (permissionResponse.data ?? []).filter(p => p.status === 'granted').map(p => String(p.permission));
+  const missing = REQUIRED_META_PERMISSIONS.filter(permission => !granted.includes(permission));
+  const canList = IMPORT_PERMISSIONS.every(permission => granted.includes(permission));
+  const pages = canList ? await pageService.listManagedPages(userToken) : [];
+  return {
+    connection: {
+      status: missing.length ? 'missing_permissions' : 'connected',
+      user_id: String(profile.id), user_name: String(profile.name ?? ''),
+      granted_permissions: granted, missing_permissions: missing,
+      last_verified_at: new Date().toISOString()
+    },
+    pages: pages.map(({ page_access_token, ...page }) => ({
+      ...page, page_token_encrypted: tokenVault.seal(page_access_token),
+      status: pageService.hasCreateContentTask(page) ? 'available' : 'missing_page_task'
+    }))
+  };
 }

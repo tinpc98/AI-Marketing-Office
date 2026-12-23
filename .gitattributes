@@ -1,0 +1,2 @@
+# Never normalize line endings or recode Debian archives.
+*.deb binary

@@ -127,6 +127,8 @@ export interface FanpageConfig {
   name_verified: boolean;
   status: 'active' | 'sample' | 'inactive' | 'template';
   facebook_url: string | null;
+  facebook_page_id?: string | null;
+  facebook_avatar_url?: string | null;
   timezone: string;
   topics: Array<{ code: string; label: string }>;
   audience: {
@@ -584,6 +586,7 @@ export interface SettingsData {
       token_encryption_configured: boolean;
       graph_api_version: string;
       required_permissions: string[];
+      import_permissions: string[];
       reason: string | null;
     };
     missing_permissions?: string[];
@@ -596,6 +599,8 @@ export interface SettingsData {
 }
 
 export interface MetaPageConnection {
+  facebook_url: string | null;
+  facebook_avatar_url: string | null;
   page_id: string;
   name: string;
   category: string | null;
@@ -605,6 +610,7 @@ export interface MetaPageConnection {
 }
 
 export interface MetaConnectionStatus {
+  can_import: boolean;
   status: string;
   configured: boolean;
   configuration: NonNullable<SettingsData['facebook_integration']['configuration']>;

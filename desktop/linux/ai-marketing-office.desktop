@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=AI Marketing Office
+Comment=Quản lý nội dung và lịch đăng trên máy
+Exec=/opt/ai-marketing-office/node /opt/ai-marketing-office/desktop/launch.mjs
+Icon=ai-marketing-office
+Terminal=false
+Categories=Office;ProjectManagement;
+StartupNotify=false
