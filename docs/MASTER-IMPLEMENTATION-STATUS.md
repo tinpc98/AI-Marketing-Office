@@ -1,6 +1,32 @@
-# Trạng thái triển khai AI Marketing Office V3.0
+# Trạng thái triển khai AI Marketing Office V3
 
-Cập nhật lần cuối: 2026-12-23 (Asia/Ho_Chi_Minh). Nền code trước đợt này là commit `cb9a4fb` trên nhánh local `main`.
+## Cập nhật Phase A/B V4.0 — 24/12/2026
+
+| Phase | Trạng thái | Bằng chứng / giới hạn |
+|---|---|---|
+| A — Facebook | BLOCKED | Chưa có Meta App, callback và quyền Page thật. Không kết nối, đăng hoặc lên lịch Facebook. |
+| B — AI provider và campaign | PASS có giới hạn | 3.1.6 giữ account ChatGPT, lưu model; đúng một campaign qua Scheduler chạy 6 vai trò thật, Vy skipped, 3 bài/3 poster được sync. Hai bài ready_for_review; bài FPT Play blocked do thiếu thông tin đã xác minh. |
+| Test/install Windows | PASS | 80/80 test, lint, TypeScript, Vite build; 3.1.6 cài sau backup verify. Desktop smoke và Chrome UI kiểm model, Trưởng phòng, Kho Content/Kho Media đều PASS. |
+
+Chi tiết trạng thái, backup, SIWC và các blocker xem [V4-IMPLEMENTATION-STATUS.md](V4-IMPLEMENTATION-STATUS.md), [FIX-02-CHATGPT-AGENTS.md](FIX-02-CHATGPT-AGENTS.md) và [TEST-REPORT.md](TEST-REPORT.md). Repo tiếp tục private và không có `LICENSE`; SIWC client trực tiếp chưa được xác nhận.
+
+## Windows 3.0.3 — lịch sử kiểm thử (23/12/2026)
+
+| Hạng mục | Trạng thái | Bằng chứng / giới hạn |
+|---|---|---|
+| Windows installer | PASS | `release/AI-Marketing-Office-3.0.3-win-x64.exe`, 23,631,534 byte; SHA-256 `74c71aee54a1297716d7f2bc81588f5bc0e818d2fa6c03f45bb6b3520b30b5ce`. NSIS bootstrap x86, payload Node/dependencies win-x64; chưa ký Authenticode. |
+| Cài và mở ứng dụng | PASS | Cài theo user profile, tạo shortcut Desktop/Start Menu; launcher mở Chrome app window và Backend bind `127.0.0.1:39831`. |
+| Service nền và autostart | PASS / PARTIAL | Backend và Scheduler sống sau khi đóng cửa sổ; HKCU Run toggle đã test bật/tắt và phục hồi off. Chưa reboot để nghiệm thu đăng nhập lại. Không có tác vụ trước đăng nhập. |
+| Codex CLI | PASS health | Bản cài nhận `codex-cli 0.172.0`, ChatGPT auth ready. Chưa chạy job AI thật trong smoke test 3.0.3; job thử trước đó ở đợt phát triển thất bại trước output. |
+| Test, lint, production build | PASS | `npm test` 62/62 (V1 14, Backend 39, desktop/deployment 9), `npm run lint`, `npm run build`. Vite cảnh báo chunk lớn nhất 515.33 kB. |
+| Meta/Facebook và Internet | NOT RUN | Không gọi Meta, không bật live publishing/Scheduler, không deploy ra Internet. |
+| Ubuntu/Linux | OUT OF SCOPE | Source Linux và tài liệu cũ còn trong repository; không build hoặc test Ubuntu cho 3.0.3. |
+
+Chi tiết xem [TEST-REPORT.md](TEST-REPORT.md), [INSTALL-WINDOWS.md](INSTALL-WINDOWS.md) và [README.md](../README.md). Build chưa được commit hay phát hành Internet.
+
+## Lịch sử trước Windows 3.0.3
+
+Các mục Ubuntu và phiên bản dưới đây là biên bản của release cũ, không phải xác nhận hỗ trợ hoặc kiểm thử cho Windows 3.0.3. Nền code cục bộ trước đợt hiện tại là commit `3deee03` trên nhánh `main`.
 
 ## Quản lý Fanpage và gói Ubuntu 3.0.2 ngày 23/12/2026
 
@@ -79,4 +105,4 @@ Chi tiết lệnh và giới hạn kiểm thử ở [TEST-REPORT.md](TEST-REPORT
 - Ubuntu 24.04 E2E, systemd thực tế, Chromium PNG render và font tiếng Việt thực.
 - Nginx/HTTPS Internet deployment.
 
-Các hạn chế này cần môi trường/quyền tương ứng và không được tính là PASS. Không chạy lại Codex vì phê duyệt hiện tại chỉ cho phép đúng một lần; mọi lần chạy tiếp theo cần được chủ dự án yêu cầu riêng.
+Các hạn chế lịch sử không được tính là PASS cho release hiện tại. Smoke test 3.0.3 kiểm tra health và giao diện, không chạy job AI; mọi job mới cần xác nhận rõ trước khi thực thi.

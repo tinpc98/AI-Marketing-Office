@@ -257,6 +257,7 @@ export interface MediaItem {
   is_script_only: boolean;
   rights_status: 'verified' | 'unverified' | 'needs_check';
   source_attribution: string;
+  generation_method?: string | null;
   created_at: string;
 }
 
@@ -312,9 +313,11 @@ export interface PostRecord {
     asset_path: string | null;
   };
   override_asset_id: string | null;
+  override_asset_ids?: string[];
   override_asset_path: string | null;
   effective_asset_path: string | null;
   effective_media: MediaItem | null;
+  effective_media_items?: MediaItem[];
   v1_video_script_path: string | null;
   video_script_media: MediaItem | null;
   approved_at: string | null;
@@ -341,7 +344,10 @@ export interface PostRecord {
 export type JobStatus =
   | 'pending'
   | 'queued'
+  | 'scheduled'
   | 'running'
+  | 'paused'
+  | 'pause_requested'
   | 'waiting_for_user'
   | 'completed'
   | 'partially_completed'
@@ -378,6 +384,24 @@ export interface ExecutionJob {
   finished_at: string | null;
   error: string | null;
   error_code: string | null;
+  scheduled_for?: string | null;
+  scheduler_claimed_at?: string | null;
+  pause_requested?: boolean;
+  revision_request?: string | null;
+  agent_steps?: Array<{
+    step_id: string;
+    agent_id: string;
+    staff: string;
+    role: string;
+    status: 'running' | 'completed' | 'failed' | 'skipped';
+    execution_mode: string;
+    started_at: string | null;
+    finished_at: string | null;
+    input_files: string[];
+    output_files: string[];
+    summary: string | null;
+    error_code: string | null;
+  }>;
   brief_markdown?: string;
   prompt_text?: string;
   logs?: ExecutionLog[];
@@ -606,7 +630,23 @@ export interface MetaPageConnection {
   category: string | null;
   tasks: string[];
   status: string;
+  account_ids?: string[];
+  paused_for_publishing?: boolean;
   linked_profile_id: string | null;
+}
+
+export interface MetaAccountConnection {
+  account_id: string;
+  connection_type: 'facebook_login' | 'page_token_test' | string;
+  user: { id: string; name: string };
+  status: string;
+  granted_permissions: string[];
+  missing_permissions: string[];
+  connected_at: string | null;
+  last_verified_at: string | null;
+  user_token_expires_at: string | null;
+  page_count: number;
+  can_import: boolean;
 }
 
 export interface MetaConnectionStatus {
@@ -615,6 +655,7 @@ export interface MetaConnectionStatus {
   configured: boolean;
   configuration: NonNullable<SettingsData['facebook_integration']['configuration']>;
   user: { id: string; name: string } | null;
+  accounts?: MetaAccountConnection[];
   granted_permissions: string[];
   missing_permissions: string[];
   connected_at: string | null;

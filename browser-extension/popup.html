@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Bàn giao bài cho Planner</title>
+    <link rel="stylesheet" href="popup.css">
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1>Bàn giao bài cho Planner</h1>
+        <p>Chuẩn bị caption và poster đã duyệt để bạn tự hoàn tất trong Meta Business Suite.</p>
+      </header>
+      <section id="connection" class="status" role="status">Đang kiểm tra Backend cục bộ…</section>
+      <div class="notice"><strong>Chưa kết nối Fanpage Facebook.</strong> Hồ sơ bên dưới chỉ là cấu hình local của ứng dụng. Extension không đọc đăng nhập, cookie hoặc Page đang mở trong trình duyệt.</div>
+      <label for="profileLabel">Nhãn hồ sơ Chrome / Edge này</label>
+      <input id="profileLabel" maxlength="60" placeholder="Ví dụ: Chrome Marketing">
+      <small>Mỗi browser profile lưu nhãn và lựa chọn riêng; nhãn không xác minh Facebook.</small>
+      <label for="pageSelect">Hồ sơ Fanpage trong ứng dụng</label>
+      <select id="pageSelect"><option value="">Chưa tải</option></select>
+      <small id="pageStatus">Chọn Page thật trong Meta Business Suite và xác minh quyền thủ công.</small>
+      <label for="postSelect">Bài đã duyệt</label>
+      <select id="postSelect"><option value="">Chưa tải</option></select>
+      <div id="postStatus" class="hint"></div>
+      <label for="caption">Caption</label>
+      <textarea id="caption" rows="8" readonly placeholder="Caption của bài approved sẽ hiện ở đây."></textarea>
+      <button id="copyCaption" class="secondary" disabled>Sao chép caption</button>
+      <label for="schedule">Giờ đề xuất cho Facebook (+07:00)</label>
+      <input id="schedule" type="datetime-local" step="60" disabled>
+      <small>Giờ trong app là lịch nội bộ. Chỉ Planner mới xác nhận một lịch Facebook.</small>
+      <button id="prepare" class="primary" disabled>Tải poster và mở Meta Business Suite</button>
+      <p id="result" class="result" role="status"></p>
+      <footer>Không tự đăng hoặc đặt lịch. Sau thao tác thủ công, kiểm tra Planner; ứng dụng hiện vẫn giữ trạng thái chưa xác nhận.</footer>
+    </main>
+    <script src="popup.js"></script>
+  </body>
+</html>

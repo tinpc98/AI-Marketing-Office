@@ -7,6 +7,7 @@ const DashboardPage = lazy(() => import('./pages/DashboardPage').then((m) => ({ 
 const ChatDispatchPage = lazy(() => import('./pages/ChatDispatchPage').then((m) => ({ default: m.ChatDispatchPage })));
 const TeamPage = lazy(() => import('./pages/TeamPage').then((m) => ({ default: m.TeamPage })));
 const FanpagesPage = lazy(() => import('./pages/FanpagesPage').then((m) => ({ default: m.FanpagesPage })));
+const FacebookCenterPage = lazy(() => import('./pages/FacebookCenterPage').then((m) => ({ default: m.FacebookCenterPage })));
 const TasksPage = lazy(() => import('./pages/TasksPage').then((m) => ({ default: m.TasksPage })));
 const ContentPage = lazy(() => import('./pages/ContentPage').then((m) => ({ default: m.ContentPage })));
 const MediaPage = lazy(() => import('./pages/MediaPage').then((m) => ({ default: m.MediaPage })));
@@ -33,6 +34,7 @@ export const App: React.FC = () => {
           <Route path="/dispatch" element={<ChatDispatchPage refreshSignal={refreshSignal} onDataChanged={bumpRefresh} />} />
           <Route path="/team" element={<TeamPage refreshSignal={refreshSignal} />} />
           <Route path="/fanpages" element={<FanpagesPage refreshSignal={refreshSignal} onDataChanged={bumpRefresh} />} />
+          <Route path="/facebook" element={<FacebookCenterPage />} />
           <Route path="/tasks" element={<TasksPage refreshSignal={refreshSignal} onDataChanged={bumpRefresh} />} />
           <Route path="/content" element={<ContentPage refreshSignal={refreshSignal} onDataChanged={bumpRefresh} />} />
           <Route path="/media" element={<MediaPage refreshSignal={refreshSignal} onDataChanged={bumpRefresh} />} />

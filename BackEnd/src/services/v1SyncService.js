@@ -43,21 +43,26 @@ function resolveHashFile(baseDir, relativePath) {
 
 function getMediaSnapshot(post, { workspaceRoot, dataDir, mediaList = [] } = {}) {
   const snapshots = [];
-  const override = post.override_asset_id ? mediaList.find((item) => item.id === post.override_asset_id) : null;
-  if (post.override_asset_id && !override) {
-    return [{ id: post.override_asset_id, missing: true, content_sha256: null }];
-  }
-
-  if (override) {
-    const rootDir = override.storage_root === 'uploads' ? path.join(dataDir ?? '', 'uploads') : path.join(workspaceRoot ?? '', 'output');
-    const filePath = resolveHashFile(rootDir, override.relative_path);
-    snapshots.push({
-      id: override.id,
-      relative_path: override.relative_path,
-      format_type: override.format_type,
-      content_sha256: filePath ? sha256File(filePath) : null,
-      missing: !filePath
-    });
+  const overrideIds = Array.isArray(post.override_asset_ids) && post.override_asset_ids.length
+    ? post.override_asset_ids
+    : post.override_asset_id ? [post.override_asset_id] : [];
+  if (overrideIds.length) {
+    for (const id of overrideIds) {
+      const override = mediaList.find((item) => item.id === id);
+      if (!override) {
+        snapshots.push({ id, missing: true, content_sha256: null });
+        continue;
+      }
+      const rootDir = override.storage_root === 'uploads' ? path.join(dataDir ?? '', 'uploads') : path.join(workspaceRoot ?? '', 'output');
+      const filePath = resolveHashFile(rootDir, override.relative_path);
+      snapshots.push({
+        id: override.id,
+        relative_path: override.relative_path,
+        format_type: override.format_type,
+        content_sha256: filePath ? sha256File(filePath) : null,
+        missing: !filePath
+      });
+    }
   } else if (post.v1_visual?.asset_path) {
     const rel = path.posix.join(post.run_id ?? '', post.v1_visual.asset_path.replace(/\\/g, '/'));
     const filePath = resolveHashFile(path.join(workspaceRoot ?? '', 'output'), rel);
@@ -205,7 +210,10 @@ function listRunMediaFiles(runDir, runId, posts) {
         is_rendered_video: false,
         is_script_only: false,
         rights_status: 'needs_check',
-        source_attribution: `Sinh từ V1 run ${runId} (không dùng logo/ảnh bản quyền)`,
+        generation_method: linkedPost?.visual?.generation_method ?? null,
+        source_attribution: linkedPost?.visual?.generation_method === 'poster_template_studio'
+          ? 'Poster PNG render từ Poster Template Studio cục bộ; không phải ảnh AI tạo sinh.'
+          : `Sinh từ V1 run ${runId} (không dùng logo/ảnh bản quyền)`,
         created_at: stat.mtime.toISOString()
       });
     }

@@ -1,21 +1,38 @@
 # Lộ trình AI Marketing Office V3
 
-Ngày cập nhật: 2026-12-23 (Asia/Ho_Chi_Minh, +07:00). Chi tiết từng Phase ở [docs/MASTER-IMPLEMENTATION-STATUS.md](docs/MASTER-IMPLEMENTATION-STATUS.md).
+## Ưu tiên V4.0 — Phase A/B (24/12/2026)
+
+Phase A vẫn **BLOCKED do Meta**. Phase B chạy trên Windows 3.1.6: account ChatGPT còn kết nối, model `gpt-6.3-astra` lưu thành công; đúng một campaign ba bài đã chạy qua Scheduler. Minh/Nam/Linh/Mai/Huy/An chạy thật, Vy skipped; hai bài ở `ready_for_review`, bài FPT Play blocked do thiếu căn cứ sản phẩm, và ba poster template PNG đã vào Kho Media. Không đăng Facebook, không gửi tin nhắn, không dùng API tính phí hoặc mở dịch vụ ra Internet. Tình trạng mới nhất: [docs/V4-IMPLEMENTATION-STATUS.md](docs/V4-IMPLEMENTATION-STATUS.md).
+
+Ngày cập nhật: 2026-12-24 (Asia/Ho_Chi_Minh, +07:00). Chi tiết FIX 02 ở [docs/MASTER-IMPLEMENTATION-STATUS.md](docs/MASTER-IMPLEMENTATION-STATUS.md).
 
 ## Trạng thái hiện tại
 
 - **Phase 00 — PASS**: đã sao lưu dữ liệu, giữ lịch sử V1 và checkpoint V2.1.
 - **Phase 01 — PASS**: checklist duyệt, validation, đồng bộ task, snapshot hash, cập nhật JSON nguyên tử, bảo vệ local API và hotline đã được xử lý.
-- **Phase 02 — PARTIAL**: Codex CLI được phát hiện và xác minh đăng nhập ChatGPT; timeout và lọc môi trường đã có kiểm thử. Chưa chạy tác vụ AI thật.
-- **Phase 03 — PARTIAL**: fanpage CRUD/import/export và brand memory có sẵn; catalog nhóm nội dung tùy chỉnh đã nối vào nhiệm vụ. Chưa có browser smoke test.
+- **Phase 02 — PASS có giới hạn**: Codex App Server login/model UI đã kiểm trên Windows 3.1.6; một campaign thật chạy qua Scheduler bằng quota ChatGPT.
+- **Phase 03 — PARTIAL**: fanpage CRUD/import/export và brand memory có sẵn; Chrome smoke cho Trưởng phòng/Kho Content/Kho Media PASS, Fanpage live chưa kiểm vì Meta BLOCKED.
 - **Phase 04 — PARTIAL**: mock-only Graph tests có; OAuth/Token Vault/live Graph chưa làm do chưa có Meta App/permissions/credentials.
 - **Phase 05 — PARTIAL**: manual dry-run preflight có; publishing thật luôn tắt.
-- **Phase 06 — PARTIAL**: lưu lịch và preflight scheduler chạy dry-run/read-only có thể được quản lý bằng systemd; không có live publish hoặc missed-post worker.
-- **Phase 07 — PARTIAL**: lập batch, tách theo page, dò trùng và lưu feedback đã có; sản xuất AI thật chưa chạy.
-- **Phase 08 — PARTIAL**: Media Library, 10 SVG poster templates và API PNG headless đã có; Linux Chromium/font chưa chạy thử và chưa render video.
+- **Phase 06 — PARTIAL**: one-shot AI Scheduler đã chạy thật một lần trên Windows; chưa nghiệm thu 24/7/reboot, không gắn với Facebook scheduling.
+- **Phase 07 — PARTIAL**: một campaign 3 bài đã chạy; Internet/WiFi chờ duyệt, FPT Play bị chặn do thiếu căn cứ sản phẩm. Chưa mở rộng sang batch lớn.
+- **Phase 08 — PARTIAL**: Poster Template Studio render 3 PNG tiếng Việt trên Windows; Linux Chromium/font chưa chạy thử và chưa render video.
 - **Phase 09 — PARTIAL**: dashboard/analytics local hoạt động; số liệu Facebook thật chưa có. Chunk lớn nhất 509 kB minified sau khi giảm từ 1,13 MB.
-- **Phase 10 — PARTIAL**: 17 backend, 4 deployment, 14 V1 tests, lint và build PASS trên Windows; Linux/browser E2E chưa chạy do WSL chưa có distro.
+- **Phase 10 — PARTIAL**: 80/80 automated tests, lint, TypeScript/build và Chrome UI PASS trên Windows; Linux/Ubuntu acceptance chưa chạy.
 
+## FIX 01 — Facebook multi-account & publishing (2026-12-23)
+
+Bảng trạng thái này là trạng thái hiện tại của nhánh Facebook; các dòng lộ trình tổng quát phía trên ghi nhận tiến độ Master V3 trước FIX 01.
+
+- **PASS — Multi-account:** schema v2, backup/migration schema 1, dedupe theo Page ID, nhiều account grant trên cùng Page và ngắt account riêng. Test bao phủ một account/20 Page và 10 account/20 Page.
+- **PASS — Trung tâm Facebook và composer:** account/page state, reverify, link profile, per-Page pause, draft, caption riêng, nhiều ảnh, upload vào Kho Media và xác nhận trước đăng/lên lịch. Publishing vẫn mặc định off.
+- **PARTIAL — Meta OAuth/credentials:** secret/token không lộ về Frontend; Windows DPAPI CurrentUser fail-closed. Runner hiện tại trả Windows error 2 khi ProtectData, và chưa có Meta App/callback HTTPS nghiệm thu.
+- **PASS — Automated checks:** 14 V1 checks, 44 backend tests và 10 deployment/desktop tests đã pass; lint, TypeScript và Vite production build pass.
+- **BLOCKED — Browser E2E:** Chrome/Edge trên runner crash khi mở CDP target; không có kết quả browser E2E được tính là PASS.
+- **BLOCKED — Facebook LIVE:** chưa có Meta account/Page/token/permission thật, Post ID hoặc lịch live; không có bài nào được đăng.
+- **PASS build — Installer:** 3.1.0 x64 đã build và qua PE/SHA-256; chưa cài đè 3.0.3. Artifact/hash ở `release/README.md`.
+
+Chi tiết bằng chứng và các blocker nằm trong [báo cáo FIX 01](docs/FIX-01-FACEBOOK.md), [hướng dẫn Meta](docs/META-FACEBOOK-SETUP.md) và [hướng dẫn Windows](docs/INSTALL-WINDOWS.md).
 ## Nguyên tắc mở rộng
 
 1. Bắt đầu bằng một Fanpage và ba bài; không mở rộng chỉ dựa trên dữ liệu mẫu.

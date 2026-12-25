@@ -15,6 +15,7 @@ import {
 import { BaseAIProvider } from '../src/providers/BaseAIProvider.js';
 import { analyzePostDuplicates, computeTextSimilarity } from '../src/services/dedupService.js';
 import { listPosterTemplates, renderPosterSvg } from '../src/design/posterTemplateEngine.js';
+import { initialRunActivity } from './v21-fixture.mjs';
 
 const REAL_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -71,19 +72,20 @@ function makeSandbox() {
   fs.copyFileSync(path.join(REAL_ROOT, 'knowledge', 'fanpages', 'fpt-football.json'), path.join(workspaceRoot, 'knowledge', 'fanpages', 'fpt-football.json'));
   fs.copyFileSync(path.join(REAL_ROOT, 'scripts', 'check.mjs'), path.join(workspaceRoot, 'scripts', 'check.mjs'));
   fs.copyFileSync(path.join(REAL_ROOT, 'scripts', 'log-activity.mjs'), path.join(workspaceRoot, 'scripts', 'log-activity.mjs'));
-  fs.cpSync(path.join(REAL_ROOT, 'output', 'run-20261210-v1'), path.join(workspaceRoot, 'output', 'run-20261210-v1'), { recursive: true });
-  const fixturePostsPath = path.join(workspaceRoot, 'output', 'run-20261210-v1', 'posts.json');
-  const fixturePosts = JSON.parse(fs.readFileSync(fixturePostsPath, 'utf8'));
-  for (const post of fixturePosts) {
-    post.caption = post.caption.replaceAll('0342/582.999', '0342.582.999');
-    post.visual.description = post.visual.description.replaceAll('0342/582.999', '0342.582.999');
-  }
-  fs.writeFileSync(fixturePostsPath, JSON.stringify(fixturePosts, null, 2), 'utf8');
-  const fixtureAssetsDir = path.join(workspaceRoot, 'output', 'run-20261210-v1', 'assets');
-  for (const name of fs.readdirSync(fixtureAssetsDir).filter((name) => name.endsWith('.html'))) {
-    const assetPath = path.join(fixtureAssetsDir, name);
-    fs.writeFileSync(assetPath, fs.readFileSync(assetPath, 'utf8').replaceAll('0342/582.999', '0342.582.999'), 'utf8');
-  }
+  const fixtureRun = path.join(workspaceRoot, 'output', 'run-20261210-v1');
+  fs.mkdirSync(fixtureRun, { recursive: true });
+  fs.mkdirSync(path.join(fixtureRun, 'assets'), { recursive: true });
+  fs.copyFileSync(path.join(REAL_ROOT, 'BackEnd', 'test', 'v21-initial-run.posts.json'), path.join(fixtureRun, 'posts.json'));
+  fs.copyFileSync(path.join(REAL_ROOT, 'BackEnd', 'test', 'v21-initial-run.sources.json'), path.join(fixtureRun, 'sources.json'));
+  fs.writeFileSync(path.join(fixtureRun, 'assets', 'post-20261210-01.png'), Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/bU8AAAAASUVORK5CYII=', 'base64'));
+  fs.writeFileSync(path.join(fixtureRun, 'assets', 'post-20261210-02.png'), Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/bU8AAAAASUVORK5CYII=', 'base64'));
+  fs.writeFileSync(path.join(fixtureRun, 'assets', 'post-20261210-03.png'), Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/bU8AAAAASUVORK5CYII=', 'base64'));
+  fs.mkdirSync(path.join(fixtureRun, 'video-scripts'), { recursive: true });
+  fs.writeFileSync(path.join(fixtureRun, 'video-scripts', 'video-20261210-02.md'), '# Kịch bản fixture\n\nNội dung test cục bộ.\n', 'utf8');
+  fs.writeFileSync(path.join(fixtureRun, 'activity.jsonl'), initialRunActivity().map((event) => JSON.stringify(event)).join('\n') + '\n', 'utf8');
 
   return { tmp, workspaceRoot, dataDir };
 }
@@ -108,6 +110,36 @@ async function apiJson(baseUrl, pathname, options = {}) {
   });
   return { status: res.status, data: await res.json() };
 }
+
+test('Task creation defaults to ready Codex CLI and stays pending until explicit confirmation', async () => {
+  const sb = makeSandbox();
+  class ReadyCodexProvider extends BaseAIProvider {
+    constructor() { super({ id: 'codex_cli', name: 'Codex CLI Test', mode: 'cli' }); }
+    async checkHealth() {
+      return { provider_id: this.id, name: this.name, mode: this.mode, installed: true, authenticated: true, ready: true };
+    }
+    async executeJob() { assert.fail('A pending task must not execute before confirmation.'); }
+  }
+  const srv = await startServer(sb, { customProviders: [new ReadyCodexProvider()] });
+  try {
+    const response = await apiJson(srv.baseUrl, '/api/tasks', {
+      method: 'POST',
+      body: JSON.stringify({
+        title: 'Default provider selection',
+        goal: 'Create a task without starting it',
+        page_ids: ['fpt-football'],
+        topics: ['football'],
+        post_count: 1
+      })
+    });
+    assert.equal(response.status, 201);
+    assert.equal(response.data.job.provider_id, 'codex_cli');
+    assert.equal(response.data.job.status, 'pending');
+  } finally {
+    await new Promise((resolve) => srv.server.close(resolve));
+    fs.rmSync(sb.tmp, { recursive: true, force: true });
+  }
+});
 
 test('Poster template API returns catalog and safe SVG downloads without writing assets', async () => {
   const sb = makeSandbox();
@@ -395,11 +427,11 @@ test('Execution Engine: JobQueue concurrency, cancel, restart recovery, sandbox 
   // Mock AI Provider strictly for unit tests (never exposed on real operational app)
   class MockTestProvider extends BaseAIProvider {
     constructor() {
-      super({ id: 'mock_cli_test', name: 'Mock Test Provider', mode: 'cli' });
+      super({ id: 'mock_cli_test', name: 'Mock Test Provider', mode: 'mock' });
       this.active = new Map();
     }
     async checkHealth() {
-      return { provider_id: this.id, name: this.name, mode: 'cli', installed: true, authenticated: true, ready: true };
+      return { provider_id: this.id, name: this.name, mode: 'mock', installed: true, authenticated: true, ready: true };
     }
     async executeJob({ job, sandboxDir }) {
       // Verify sandbox isolation: .env must NOT exist inside sandboxDir!
@@ -953,4 +985,57 @@ test('Json repository serializes updates, detects stale writes, and keeps a reco
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('Codex account status reads model catalog and ChatGPT rate limits without exposing credentials', async () => {
+  let rpcRequests = [];
+  const provider = new CodexCLIProvider({
+    resolveCodexEntry: () => ({ executable: 'codex-test', prefixArgs: [] }),
+    runProbe: async (_exe, args) => args.includes('--version')
+      ? { code: 0, stdout: 'codex-cli test', stderr: '' }
+      : { code: 0, stdout: 'Logged in using ChatGPT', stderr: '' },
+    spawnProcess: (_exe, args, options) => {
+      assert.deepEqual(args, ['app-server', '--listen', 'stdio://']);
+      assert.equal(options.shell, false);
+      assert.equal(options.env.OPENAI_API_KEY, undefined);
+      const child = new EventEmitter();
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      child.killed = false;
+      child.stdin = {
+        write(line) {
+          const request = JSON.parse(line);
+          rpcRequests.push(request.method ?? request.id);
+          if (request.id === 1) {
+            setImmediate(() => child.stdout.emit('data', `${JSON.stringify({ id: 1, result: {} })}\n`));
+          } else if (request.id === 2) {
+            setImmediate(() => child.stdout.emit('data', `${JSON.stringify({ id: 2, result: { data: [
+              { model: 'gpt-6.2-sol', displayName: 'GPT-6.2 Sol' },
+              { model: 'hidden-model', displayName: 'Hidden', hidden: true }
+            ] } })}\n`));
+          } else if (request.id === 3) {
+            setImmediate(() => child.stdout.emit('data', `${JSON.stringify({ id: 3, result: { rateLimits: {
+              planType: 'plus', primary: { usedPercent: 25, windowDurationMins: 300, resetsAt: 1900000000 },
+              secondary: { usedPercent: 10, windowDurationMins: 10080, resetsAt: 1900003600 }
+            } } })}\n`));
+          } else if (request.id === 4) {
+            setImmediate(() => child.stdout.emit('data', `${JSON.stringify({ id: 4, result: { account: { email: 'owner@example.test', planType: 'plus' } } })}\n`));
+          }
+          return true;
+        },
+        end() { setImmediate(() => child.emit('close', 0)); }
+      };
+      child.kill = () => { child.killed = true; };
+      return child;
+    }
+  });
+
+  const status = await provider.getAccountStatus();
+  assert.equal(status.available, true);
+  assert.equal(status.auth_method, 'chatgpt');
+  assert.equal(status.account.email, 'owner@example.test');
+  assert.deepEqual(status.models.map((model) => model.slug), ['gpt-6.2-sol']);
+  assert.equal(status.rate_limits.windows[0].remaining_percent, 75);
+  assert.deepEqual(rpcRequests, ['initialize', 'initialized', 'model/list', 'account/rateLimits/read', 'account/read']);
+  assert.equal(JSON.stringify(status).includes('OPENAI_API_KEY'), false);
 });

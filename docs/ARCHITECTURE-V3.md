@@ -2,11 +2,13 @@
 
 Ngày cập nhật: 2026-12-23.
 
+Release 3.0.3 hiện nhắm Windows x64. Linux launcher, systemd và Ubuntu deployment material còn trong source để giữ lịch sử, nhưng không được build/test trong đợt này.
+
 ## Các lớp hiện có
 
 - **Frontend**: React, TypeScript, Vite và Ant Design. Dev server chỉ bind `127.0.0.1:5173`; proxy `/api` tới backend cục bộ.
 - **Backend**: Node.js/Express, bind `127.0.0.1:3001`, kiểm tra Host và Origin loopback.
-- **Cross-platform**: Node launchers dùng `path` và `process.execPath`, provider Codex dò native executable qua `PATH` trên Windows/Linux. `WORKSPACE_ROOT`, `DATA_DIR`, `HOST`, `PORT`, `APP_ALLOWED_HOSTS` và `APP_ALLOWED_ORIGINS` cấu hình theo môi trường.
+- **Windows desktop 3.0.3**: Node launcher dùng `path` và `process.execPath`; Backend desktop bind `127.0.0.1:39831`. Codex dò CLI chính thức từ PATH hoặc npm global trong `%APPDATA%`. Linux launchers còn trong repository, không thuộc release hiện tại.
 - **Repository**: `JsonMarketingRepository` ghi state JSON theo hàng đợi trong process, dùng revision để từ chối stale write và tạo backup trước khi thay file.
 - **AI execution**: `AgentOrchestrator` tạo task/job; `JobQueue` chỉ chạy job sau hành động xác nhận; `TaskDispatcher` chuẩn bị sandbox chỉ chứa skill, workflow, catalog và hồ sơ page được chọn; `JobRunner` xác thực đầu ra trước khi import.
 - **Nguồn V1**: `output/<run-id>/` vẫn là lịch sử bất biến. V2 nhập kết quả vào `data/v2-db.json`, không tự duyệt bài.
@@ -45,7 +47,7 @@ Graph client, OAuth, state chống CSRF, TokenVault AES-256-GCM, connection repo
 
 Publishing và scheduler mặc định tắt. Unknown outcome không retry; page identity, Page task, V2 approval, hash, checklist và media được kiểm tra lại trước publish. In-process repository mutex chỉ phối hợp một Backend process; không chạy nhiều instance cùng ghi JSON.
 
-## Ubuntu service và dữ liệu
+## Ubuntu service và dữ liệu — lịch sử, chưa xác minh cho 3.0.3
 
 `deploy/systemd/` chứa Backend service (worker tùy chọn chạy cùng process), read-only preflight service và backup timer. Systemd restart service khi lỗi và có thể enable khi boot. `scripts/backup.mjs` tạo manifest SHA-256, gồm ciphertext Meta connection nhưng không gồm encryption key; `scripts/restore.mjs` yêu cầu `--confirm-restore`, verify file trước khi restore và giữ snapshot trước restore. Nginx HTTPS config chỉ là mẫu; chưa nạp vào host hay triển khai Internet.
 

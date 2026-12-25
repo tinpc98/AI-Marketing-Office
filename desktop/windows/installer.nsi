@@ -32,7 +32,7 @@ FunctionEnd
   nsExec::Exec '"$INSTDIR\node.exe" "$INSTDIR\desktop\launch.mjs" --stop'
   Pop $0
   StrCmp $0 "0" success
-  MessageBox MB_ICONSTOP "Dịch vụ đang bận hoặc không thể xác minh. Hãy dừng từ Quản lý dịch vụ trước khi tiếp tục."
+  MessageBox MB_ICONSTOP "Dịch vụ đang bận hoặc không thể xác minh. Hãy dừng dịch vụ trong ứng dụng rồi thử lại."
   Abort
 success:
   Sleep 1500
@@ -42,18 +42,22 @@ stopped:
 Section "Cài đặt"
   SetShellVarContext current
   !insertmacro StopBackend
+  IfFileExists "$INSTDIR\desktop\launch.mjs" 0 freshInstall
+    nsExec::Exec '"$INSTDIR\node.exe" "$INSTDIR\desktop\launch.mjs" --remove-boot'
+    Pop $0
+    StrCmp $0 "0" bootRemovalComplete
+    MessageBox MB_ICONSTOP "Không thể gỡ lịch khởi động cũ. Hãy xóa lịch AI Marketing Office trong Task Scheduler rồi chạy bộ cài lại."
+    Abort
+  bootRemovalComplete:
+  freshInstall:
+  DeleteRegValue HKCU "${RUNKEY}" "AIMarketingOffice"
   SetOutPath "$INSTDIR"
   File /r "${PAYLOAD}\*.*"
-  nsExec::Exec '"$INSTDIR\node.exe" "$INSTDIR\desktop\launch.mjs" --boot-template'
-  Pop $0
-  StrCmp $0 "0" +2
-  MessageBox MB_ICONEXCLAMATION "Không tạo được mẫu Task Scheduler. Khởi động khi đăng nhập vẫn được hỗ trợ."
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateShortcut "$DESKTOP\${APP}.lnk" "$INSTDIR\${APP}.exe"
   CreateDirectory "$SMPROGRAMS\${APP}"
   CreateShortcut "$SMPROGRAMS\${APP}\${APP}.lnk" "$INSTDIR\${APP}.exe"
   CreateShortcut "$SMPROGRAMS\${APP}\Gỡ cài đặt.lnk" "$INSTDIR\Uninstall.exe"
-  WriteRegStr HKCU "${RUNKEY}" "AIMarketingOffice" '"$INSTDIR\${APP}.exe" --background'
   WriteRegStr HKCU "${UNKEY}" "DisplayName" "${APP}"
   WriteRegStr HKCU "${UNKEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "${UNKEY}" "DisplayIcon" "$INSTDIR\${APP}.exe"
@@ -65,10 +69,12 @@ SectionEnd
 Section "Uninstall"
   SetShellVarContext current
   !insertmacro StopBackend
+  IfFileExists "$INSTDIR\desktop\launch.mjs" 0 skipBootRemoval
   nsExec::Exec '"$INSTDIR\node.exe" "$INSTDIR\desktop\launch.mjs" --remove-boot'
   Pop $0
-  StrCmp $0 "0" +2
-  MessageBox MB_ICONEXCLAMATION "Nếu đã nhập lịch khởi động, hãy xóa lịch AI Marketing Office trong Task Scheduler."
+  StrCmp $0 "0" skipBootRemoval
+  MessageBox MB_ICONEXCLAMATION "Không gỡ được lịch khởi động cũ. Hãy kiểm tra Task Scheduler sau khi gỡ cài đặt."
+skipBootRemoval:
   Delete "$INSTDIR\AI Marketing Office - S-1-*.xml"
   DeleteRegValue HKCU "${RUNKEY}" "AIMarketingOffice"
   DeleteRegKey HKCU "${UNKEY}"

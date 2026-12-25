@@ -29,6 +29,7 @@ const MENU_ITEMS = [
   { key: '/dispatch', icon: <MessageOutlined />, label: 'Giao việc Trưởng phòng' },
   { key: '/team', icon: <TeamOutlined />, label: 'Phòng Marketing AI' },
   { key: '/fanpages', icon: <FacebookOutlined />, label: 'Quản lý Fanpage' },
+  { key: '/facebook', icon: <FacebookOutlined />, label: 'Trung tâm Facebook' },
   { key: '/tasks', icon: <CarryOutOutlined />, label: 'Nhiệm vụ & Hàng loạt' },
   { key: '/content', icon: <FileTextOutlined />, label: 'Kho Content' },
   { key: '/media', icon: <PictureOutlined />, label: 'Kho hình ảnh & video' },

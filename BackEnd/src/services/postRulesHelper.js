@@ -6,14 +6,19 @@ import { resolveSafeFile } from './pathSecurity.js';
 
 function verifyEffectiveMedia({ workspaceRoot, dataDir, post, mediaList }) {
   const issues = [];
-  const override = post.override_asset_id ? (mediaList ?? []).find((item) => item.id === post.override_asset_id) : null;
-  if (post.override_asset_id && !override) issues.push('Media gắn vào bài không còn trong thư viện.');
+  const overrideIds = Array.isArray(post.override_asset_ids) && post.override_asset_ids.length
+    ? post.override_asset_ids
+    : post.override_asset_id ? [post.override_asset_id] : [];
+  const overrides = overrideIds.map((id) => (mediaList ?? []).find((item) => item.id === id));
+  if (overrides.some((item) => !item)) issues.push('Media gắn vào bài không còn trong thư viện.');
 
-  if (override) {
+  if (overrides.some(Boolean)) {
+    for (const override of overrides.filter(Boolean)) {
     const baseDir = override.storage_root === 'uploads' ? path.join(dataDir, 'uploads') : path.join(workspaceRoot, 'output');
     const resolved = resolveSafeFile(baseDir, override.relative_path);
     if (!resolved.ok || resolved.size <= 0) issues.push('Tệp media gắn vào bài bị thiếu, rỗng hoặc nằm ngoài thư mục dữ liệu cho phép.');
-  } else if (post.v1_visual?.asset_path) {
+    }
+  } else if (!overrideIds.length && post.v1_visual?.asset_path) {
     const rel = path.posix.join(post.run_id, post.v1_visual.asset_path.replace(/\\/g, '/'));
     const resolved = resolveSafeFile(path.join(workspaceRoot, 'output'), rel);
     if (!resolved.ok || resolved.size <= 0) issues.push('Tệp hình ảnh/video trong V1 bị thiếu, rỗng hoặc nằm ngoài thư mục output.');

@@ -7,7 +7,7 @@ import { once } from 'node:events';
 import { createApp } from '../src/app.js';
 import { MetaGraphClient, MetaGraphError } from '../src/meta/MetaGraphClient.js';
 import { TokenVault } from '../src/meta/TokenVault.js';
-import { IMPORT_PERMISSIONS } from '../src/meta/MetaOAuthService.js';
+import { IMPORT_PERMISSIONS, REQUIRED_META_PERMISSIONS } from '../src/meta/MetaOAuthService.js';
 import { facebookAvatar, normalizeFacebookUrl, suggestFanpageId } from '../../shared/facebook.js';
 
 async function fixture(t, opts = {}) {
@@ -134,12 +134,12 @@ async function authorizedFixture(t) {
       : { data: [{ ...page('101'), link: 'facebook.com/TrangThu', picture: { data: { url: 'https://scontent.fbcdn.net/image.jpg' } } }],
           paging: { next: 'ignored', cursors: { after: 'cursor' } } }
   };
-  const sb = await fixture(t, { metaGraphClient: graph, metaTokenVault: new TokenVault({ key: Buffer.alloc(32, 8) }),
+  const sb = await fixture(t, { metaGraphClient: graph, metaTokenVault: new TokenVault({ key: Buffer.alloc(32, 8), useDpapi: false }),
     metaConfig: { appId: '111', appSecret: 'fixture-secret', redirectUri: 'https://example.test/api/meta/oauth/callback' },
     desktopOrigin: 'http://127.0.0.1:39831' });
   const start = await sb.request('meta/oauth/start?for=fanpages');
   const url = new URL(start.authorization_url);
-  assert.equal(url.searchParams.get('scope'), IMPORT_PERMISSIONS.join(','));
+  assert.equal(url.searchParams.get('scope'), REQUIRED_META_PERMISSIONS.join(','));
   const callback = 'meta/oauth/callback?code=one&state=' + url.searchParams.get('state');
   assert.equal(await sb.request(callback, undefined, 303), 'http://127.0.0.1:39831/fanpages?meta=missing_permissions');
   assert.match(await sb.request(callback, undefined, 303), /meta_error=failed/);
@@ -163,7 +163,7 @@ test('Explicit multi-select import, pagination, server-owned metadata, encrypted
   assert.equal(result.imported[0].facebook_avatar_url, 'https://scontent.fbcdn.net/image.jpg');
   assert.equal(result.imported[1].facebook_url, 'https://www.facebook.com/profile.php?id=102');
   assert.equal((await request('meta/status')).pages[2].linked_profile_id, null);
-  assert.equal((await connectionService.getLinkedPageToken('dien-may')).pageId, '101');
+  assert.equal(await connectionService.getLinkedPageToken('dien-may'), null);
   await request(route, { confirmed: true, page_ids: ['103','101'] }, 409);
   await request('fanpages', { name: 'Another', facebook_url: 'facebook.com/101' }, 409);
   await request('fanpages/dien-may', { facebook_url: 'facebook.com/555' }, 409, 'PUT');
@@ -215,4 +215,54 @@ test('Roll back only newly created Fanpage files if saving the link fails', asyn
   assert.deepEqual(fs.readdirSync(dir), ['cu.json']);
   assert.deepEqual(fs.readFileSync(path.join(dir, 'cu.json')), before);
   assert.ok((await request('meta/status')).pages.every(p => !p.linked_profile_id));
+});
+
+test('Meta setup accepts HTTPS settings, encrypts the secret through its vault, and never returns the secret', async t => {
+  let secret = '';
+  const metaCredentialVault = {
+    configured: true,
+    hasSecret: () => Boolean(secret),
+    read: () => secret,
+    write: value => { secret = value; },
+    clear: () => { secret = ''; }
+  };
+  const saveMetaConfig = ({ appId, redirectUri, appSecret, clearSecret }) => {
+    if (appSecret?.trim()) metaCredentialVault.write(appSecret.trim());
+    if (clearSecret) metaCredentialVault.clear();
+    return { appId, redirectUri, appSecretConfigured: metaCredentialVault.hasSecret() };
+  };
+  const { request } = await fixture(t, {
+    metaCredentialVault,
+    saveMetaConfig,
+    metaTokenVault: new TokenVault({ key: Buffer.alloc(32, 17), useDpapi: false })
+  });
+  await request('meta/config', { app_id: '12345', redirect_uri: 'https://example.test/api/meta/oauth/callback', app_secret: 'fixture-secret-123456' }, 200, 'PUT')
+    .then(response => assert.doesNotMatch(JSON.stringify(response), /fixture-secret-123456/));
+  assert.equal(secret, 'fixture-secret-123456');
+  const meta = await request('meta/status');
+  assert.equal(meta.configured, true);
+  assert.equal(meta.configuration.app_secret_configured, true);
+  assert.doesNotMatch(JSON.stringify(meta), /fixture-secret-123456/);
+  await request('meta/config', { app_id: '12345', redirect_uri: 'http://localhost/callback' }, 400, 'PUT');
+  await request('meta/config', { app_id: '12345', redirect_uri: 'https://localhost/api/meta/oauth/callback' }, 400, 'PUT');
+  await request('meta/config', { app_id: '12345', redirect_uri: 'https://127.0.0.1/api/meta/oauth/callback' }, 400, 'PUT');
+  await request('meta/config', { app_id: '12345', redirect_uri: 'https://example.test/other-callback' }, 400, 'PUT');
+  assert.equal(secret, 'fixture-secret-123456');
+});
+
+test('Manual Facebook composer creates one draft per Page and idempotency prevents duplicate records', async t => {
+  const { request } = await fixture(t);
+  const first = (await request('fanpages', { name: 'Trang Một', topics: ['football'] }, 201)).fanpage;
+  const second = (await request('fanpages', { name: 'Trang Hai', topics: ['football'] }, 201)).fanpage;
+  const body = {
+    request_id: 'composer-request-001', page_ids: [first.id, second.id], caption: 'Bài do người dùng soạn.',
+    action: 'draft', asset_ids: []
+  };
+  const created = await request('facebook/composer', body, 201);
+  assert.equal(created.results.length, 2);
+  assert.deepEqual(created.results.map(item => item.status), ['draft', 'draft']);
+  const replay = await request('facebook/composer', body, 200);
+  assert.equal(replay.idempotent_replay, true);
+  assert.equal((await request('posts')).posts.filter(post => post.composer_request_id === body.request_id).length, 2);
+  await request('facebook/composer', { ...body, request_id: 'composer-request-002', action: 'publish_now' }, 400);
 });

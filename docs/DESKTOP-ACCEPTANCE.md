@@ -1,5 +1,7 @@
 # Nghiệm thu bản desktop 3.0.0
 
+> **Biên bản lịch sử:** Kết quả 3.0.0 bên dưới đã được thay thế cho release mới. Xem trạng thái và test cục bộ của Windows 3.0.3 trong [TEST-REPORT.md](TEST-REPORT.md) và [MASTER-IMPLEMENTATION-STATUS.md](MASTER-IMPLEMENTATION-STATUS.md). Ubuntu history dưới đây không xác nhận hỗ trợ 3.0.3.
+
 **Cập nhật 23/12/2026** — Gói Ubuntu 3.0.0 đã bị hỏng sau lần kiểm thử dưới đây. Dùng [bản 3.0.1 và kết quả kiểm thử mới](UBUNTU-3.0.1.md). Báo cáo này chỉ ghi nhận lần thử 3.0.0. Mã băm ban đầu lưu trong `release/quarantine/SHA256SUMS.original`.
 
 | Gói | Bằng chứng | Kết luận |

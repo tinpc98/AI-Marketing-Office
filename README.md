@@ -1,6 +1,6 @@
-# AI Marketing Office V3 — Phòng Marketing AI cục bộ
+# AI Marketing Office — Phòng Marketing AI cục bộ
 
-AI Marketing Office kế thừa pipeline bản nháp V1 và website quản lý V2.1. Dự án hỗ trợ phát triển cục bộ trên Windows và có hướng dẫn triển khai Ubuntu Server 24.04 LTS. Backend mặc định chỉ bind `127.0.0.1`; Meta OAuth/Graph/Publishing có implementation và mock tests nhưng chưa kết nối Page thật, live publishing/scheduler mặc định tắt. Không dùng OpenAI API trả phí; Codex CLI chỉ được chọn khi xác minh đăng nhập ChatGPT, Manual Antigravity vẫn là đường dự phòng.
+Nền hiện tại kế thừa pipeline V1 và website quản lý V2.1. Source và bản Windows đang cài là 3.1.6. Backend chỉ bind `127.0.0.1`; Facebook live vẫn BLOCKED do Meta. App Server login, điều phối Agent và one-shot Scheduler đã được kiểm tra qua đúng một campaign ba bài. Hai bài ở `ready_for_review`, bài FPT Play ở `blocked` vì thiếu thông tin sản phẩm xác minh. Không dùng API tính phí hoặc đăng Facebook. Xem [trạng thái V4.0](docs/V4-IMPLEMENTATION-STATUS.md).
 
 ## Dùng như phần mềm desktop
 
@@ -8,30 +8,29 @@ Mở [thư mục release](release/README.md) và chọn gói cho hệ điều h�
 
 | Nền tảng | Bộ cài | Kết quả |
 |---|---|---|
-| Windows x64 | [EXE](release/AI-Marketing-Office-3.0.0-win-x64.exe) · [Cài Windows](docs/INSTALL-WINDOWS.md) | Đã build và kiểm tra gói, chưa chạy Windows. Chưa ký mã. |
-| Ubuntu 24.04 amd64 | [DEB 3.0.2](release/ai-marketing-office_3.0.2_amd64.deb) · [Cài Ubuntu](docs/INSTALL-UBUNTU.md) | [Đã thử gói 3.0.2](docs/UBUNTU-3.0.2.md) bằng dpkg cách ly, systemd user và Chrome headless trên Ubuntu 24.04.4. Chưa nghiệm thu cài toàn máy và reboot. |
+| Windows 10/11 x64 | [EXE 3.1.6](release/AI-Marketing-Office-3.1.6-win-x64.exe) · [Hướng dẫn cài](docs/INSTALL-WINDOWS.md) | Đã cài và kiểm thử. SHA-256 trong [release notes](release/README.md). Chưa ký Authenticode. |
 
-**Ubuntu 3.0.2** sửa lỗi tạo Fanpage khi chưa mở tab Quy tắc Content. Trong **Quản lý Fanpage**, chọn **Thêm Fanpage** và nhập tên hoặc dùng **Kết nối Facebook** để chọn nhiều trang sau khi cấp quyền. Có thể bổ sung hotline, chủ đề và chân bài sau. [Cấu hình Meta](docs/META-FACEBOOK-SETUP.md). Nâng cấp từ bản desktop 3.0.1 giữ kho dữ liệu cùng tài khoản.
+Mở **Quản lý Fanpage** để tạo hồ sơ hoặc **Kết nối Facebook** để nhập Page sau khi chủ dự án cấu hình và người dùng chủ động cấp quyền. [Cấu hình Meta](docs/META-FACEBOOK-SETUP.md). Bộ cài không chứa dữ liệu vận hành hoặc thông tin đăng nhập.
 
 **Đã dùng V3 từ mã nguồn?** Bản cài bắt đầu với kho riêng. [Chuyển bản sao cũ](docs/UPGRADE-GUIDE.md) trước khi tạo nội dung mới. Bộ cài không chứa dữ liệu vận hành hoặc thông tin đăng nhập.
 
 - [Cách dùng, dừng đăng và sao lưu](docs/USER-GUIDE.md) · [Nghiệm thu 12 tiêu chí](docs/DESKTOP-ACCEPTANCE.md) · [Mã kiểm tra SHA-256](release/SHA256SUMS).
-- **Quản lý dịch vụ** hiển thị Backend, Scheduler, Codex, Internet, Facebook và kiểm tra môi trường. Đóng cửa sổ giữ dịch vụ chạy. Mặc định cả hai cờ xuất bản và Scheduler đều tắt.
+- **Quản lý dịch vụ** hiển thị Backend, Scheduler, Codex, Internet, Facebook và kiểm tra môi trường. Đóng cửa sổ giữ dịch vụ chạy. Khởi động cùng Windows mặc định tắt và chỉ bắt đầu sau khi người dùng đăng nhập. Mặc định cả hai cờ xuất bản và Scheduler đều tắt.
 - Bản desktop dùng một Backend ở `127.0.0.1:39831`. Trình khởi động xác minh dịch vụ, mở vé một lần rồi dùng phiên HttpOnly. Các yêu cầu ghi qua giao diện cần đúng Origin. Không mở cổng này ra ngoài.
 
 ### Kiến trúc đóng gói
 
 React và API hiện có dùng đường dẫn tương đối, bao gồm media và luồng sự kiện. Cùng một dịch vụ có thể phục vụ các tệp production và API. Phương án đã chọn dùng cửa sổ ứng dụng của Chromium, Chrome hoặc Edge với trình duyệt mặc định dự phòng. Nhờ vậy gói tận dụng trình duyệt sẵn có và không phải phân phối thêm Chromium hay tạo cầu nối từ trang web sang Node.js. [Tài liệu bảo mật Electron](https://www.electronjs.org/docs/latest/tutorial/security) mô tả các quyền cần cô lập khi tích hợp nội dung web.
 
-`BackEnd/src/desktop.js` giữ cổng trước khi mở dữ liệu và khởi động Scheduler của V3. Dịch vụ và giao diện có vòng đời riêng. Ubuntu dùng một unit systemd user. Windows có tiến trình giám sát và hỗ trợ Task Scheduler. Máy chỉ chạy một dịch vụ desktop tại một thời điểm.
+`BackEnd/src/desktop.js` giữ cổng trước khi mở dữ liệu và khởi động Scheduler của V3. Dịch vụ và giao diện có vòng đời riêng. Windows dùng tiến trình giám sát, cài theo tài khoản người dùng và một tùy chọn Run-at-logon trong `HKCU`. Máy chỉ chạy một dịch vụ desktop tại một thời điểm.
 
 ### Build lại từ mã nguồn
 
-Chạy trên Ubuntu 24.04 x64 có Node 22.24.0, npm 10, curl, tar, xz-utils, unzip, dpkg-dev, nsis, 7zip, desktop-file-utils, python3-gi và gir1.2-gdkpixbuf-2.0. Cần hỗ trợ SVG của librsvg. Lệnh `npm run release` tự dựng vùng build tạm, dùng `npm ci` theo lockfile từng phần, biên dịch React và lấy hai runtime [Node.js v22.24.0](https://nodejs.org/dist/v22.24.0/) đã ghim SHA-256. Dùng `AIMO_TOOLS` để đổi thư mục cache runtime, mặc định là `.build-tools/`. Không sao chép node_modules Windows.
+Build 3.0.3 trên Windows x64 cần Node.js 22+, npm, NSIS 3.x và Chrome/Edge/Chromium để render icon. `npm run release` dựng vùng tạm, chạy `npm ci` theo lockfile riêng của FrontEnd và BackEnd, biên dịch React và tải Node.js v22.24.0 win-x64 đã ghim SHA-256. Dùng `AIMO_TOOLS` để đổi thư mục cache runtime, mặc định là `.build-tools/`. Không sao chép `node_modules` từ Windows sang Linux hoặc ngược lại. Script build không gọi PowerShell, CMD, Python, 7-Zip hay Ubuntu tools.
 
-Để chỉ build gói Ubuntu, dùng `npm run release:ubuntu`. Chương trình kiểm tra magic bytes, phiên bản, danh sách tệp và SHA-256 trên đường dẫn bàn giao. Dùng tệp `.deb.sha256` đi kèm để kiểm tra lại sau khi chuyển máy.
+Kết quả: `release/AI-Marketing-Office-3.0.3-win-x64.exe` cùng SHA-256 trong `release/SHA256SUMS`. NSIS 3.13 tạo bootstrap x86 nhưng payload Node/backend được xác minh win-x64; installer từ chối Windows không phải x64.
 
-Chạy `npm run test:desktop` trên máy thử Ubuntu có phiên systemd user và Google Chrome để kiểm tra gói đã build. Các kiểm thử cần cổng localhost, thực hiện trong thư mục tạm với dữ liệu mẫu. Xem giới hạn trong biên bản nghiệm thu. Kịch bản đóng gói nằm trong `desktop/` và `desktop/build.mjs`.
+`npm run test:desktop` chạy trên Windows sau khi cài bộ EXE. Test kiểm tra installer hash, shortcuts, local service, Codex CLI và startup toggle, sau đó phục hồi đúng trạng thái startup ban đầu. Xem [biên bản kiểm thử](docs/TEST-REPORT.md).
 
 ## Cấu trúc chính
 - `AGENTS.md`: Nội quy vận hành và ranh giới an toàn bắt buộc.
@@ -48,8 +47,9 @@ Chạy `npm run test:desktop` trên máy thử Ubuntu có phiên systemd user v�
 - `docs/MASTER-IMPLEMENTATION-STATUS.md`: trạng thái từng Phase, kiểm thử và blocker.
 - `docs/USER-GUIDE.md`: khởi động, quản lý page, task và duyệt nội dung.
 - `docs/META-FACEBOOK-SETUP.md`: yêu cầu Meta và các bước cần hoàn tất trước tích hợp thật.
-- `docs/CODEX-SETUP.md`: cài và kiểm tra Codex CLI chính thức trên Windows/Linux.
-- `docs/DEPLOYMENT-UBUNTU.md`: Node, Noto Sans, Chromium headless, systemd, Nginx/HTTPS, backup và restore trên Ubuntu Server 24.04 LTS.
+- `docs/CODEX-SETUP.md`: cài và kiểm tra Codex CLI chính thức trên Windows.
+- `docs/INSTALL-WINDOWS.md`: cài, chạy nền, tự khởi động, gỡ và build Windows 3.0.3.
+- `docs/DEPLOYMENT-UBUNTU.md`: tài liệu lịch sử cho mã Ubuntu cũ; không phải quy trình triển khai 3.0.3.
 
 ## Đội ngũ 7 nhân viên AI
 1. **Minh — Marketing Manager** (`marketing-manager`): Điều phối run, lập `brief.md`, ghi `activity.jsonl`, tổng hợp `report.md`, chạy `check.mjs`.
@@ -114,4 +114,4 @@ node scripts/check.mjs output/<run-id>/posts.json --activity output/<run-id>/act
 
 Lưu ý: `scripts/check.mjs` xác thực cấu trúc, quy tắc page, nguồn, file tài nguyên và chống trùng. Người dùng duyệt cuối trong V2; xuất bản Meta chỉ chạy sau khi cấu hình App/permissions và bật rõ cả `PUBLISHING_ENABLED` lẫn `SCHEDULER_ENABLED` nếu dùng worker.
 
-Hướng dẫn triển khai Ubuntu Server 24.04 LTS: [docs/DEPLOYMENT-UBUNTU.md](docs/DEPLOYMENT-UBUNTU.md). Cấu hình systemd/Nginx trong `deploy/` là mẫu; chưa được kích hoạt trên máy chủ.
+Ubuntu source và tài liệu triển khai cũ được giữ lại, nhưng không được build/test trong scope desktop Windows 3.0.3. Không triển khai dịch vụ ra Internet từ build này.

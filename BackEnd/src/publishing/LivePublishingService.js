@@ -56,6 +56,7 @@ export class LivePublishingService {
     if (!linked) reasons.push('Chưa liên kết hồ sơ Fanpage với một Meta Page được cấp quyền.');
     else if (!this.pageService.hasCreateContentTask(linked.page)) reasons.push('Meta Page thiếu quyền tác vụ CREATE_CONTENT/MANAGE.');
     if (linked && linked.page.status !== 'available') reasons.push('Meta Page chưa có tác vụ đăng CREATE_CONTENT/MANAGE.');
+    if (linked?.page.paused_for_publishing) reasons.push('Đã tạm dừng xuất bản riêng cho Meta Page này.');
     if (linked) {
       const metaStatus = await this.connectionService.getStatus();
       if (metaStatus.status !== 'connected') reasons.push(`Kết nối Meta chưa sẵn sàng (${metaStatus.status}).`);
@@ -104,26 +105,37 @@ export class LivePublishingService {
     if (claimError) throw Object.assign(new Error(claimError), { statusCode: 409 });
 
     try {
-      const media = eligibility.post.override_asset_id
-        ? (await this.repository.getMedia()).find((item) => item.id === eligibility.post.override_asset_id)
-        : null;
-      let mediaPath = null;
-      if (media) {
+      const mediaIds = Array.isArray(eligibility.post.override_asset_ids) && eligibility.post.override_asset_ids.length
+        ? eligibility.post.override_asset_ids
+        : eligibility.post.override_asset_id ? [eligibility.post.override_asset_id] : [];
+      const mediaList = await this.repository.getMedia();
+      const selectedMedia = mediaIds.map((id) => mediaList.find((item) => item.id === id));
+      if (selectedMedia.some((item) => !item)) throw new Error('Media của bài không còn trong Media Library.');
+      const mediaPaths = [];
+      for (const media of selectedMedia.filter(Boolean)) {
         const mediaRoot = media.storage_root === 'uploads'
           ? path.join(this.dataDir, 'uploads')
           : path.join(this.workspaceRoot, 'output');
         const safeMedia = resolveSafeFile(mediaRoot, media.relative_path);
         if (!safeMedia.ok) throw new Error('Media của bài không còn truy cập an toàn để đăng.');
-        mediaPath = safeMedia.fullPath;
-      } else if (eligibility.post.v1_visual?.kind === 'asset' && eligibility.post.v1_visual.asset_path) {
+        mediaPaths.push(safeMedia.fullPath);
+      }
+      if (!mediaPaths.length && eligibility.post.v1_visual?.kind === 'asset' && eligibility.post.v1_visual.asset_path) {
         const relativePath = path.posix.join(eligibility.post.run_id, eligibility.post.v1_visual.asset_path.replace(/\\/g, '/'));
         const safeMedia = resolveSafeFile(path.join(this.workspaceRoot, 'output'), relativePath);
         if (!safeMedia.ok) throw new Error('Asset V1 của bài không còn truy cập an toàn để đăng.');
-        mediaPath = safeMedia.fullPath;
+        mediaPaths.push(safeMedia.fullPath);
       }
       let result;
-      if (mediaPath) {
-        result = await this.facebookPublishingService.publishPhoto({ pageId: eligibility.linked.pageId, pageToken: eligibility.linked.token, message: eligibility.post.edited_caption ?? eligibility.post.original_caption ?? eligibility.post.caption, mediaPath });
+      if (mediaPaths.length === 1) {
+        result = await this.facebookPublishingService.publishPhoto({ pageId: eligibility.linked.pageId, pageToken: eligibility.linked.token, message: eligibility.post.edited_caption ?? eligibility.post.original_caption ?? eligibility.post.caption, mediaPath: mediaPaths[0] });
+      } else if (mediaPaths.length > 1) {
+        result = await this.facebookPublishingService.publishMultiPhoto({
+          pageId: eligibility.linked.pageId,
+          pageToken: eligibility.linked.token,
+          message: eligibility.post.edited_caption ?? eligibility.post.original_caption ?? eligibility.post.caption,
+          mediaPaths
+        });
       } else {
         result = await this.facebookPublishingService.publishText({
           pageId: eligibility.linked.pageId,

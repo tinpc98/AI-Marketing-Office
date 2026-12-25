@@ -5,14 +5,16 @@ import { once } from 'node:events';
 import { spawnSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import express from 'express';
-import { CodexCLIProvider } from './providers/CodexCLIProvider.js';
 import { createApp } from './app.js';
 import { TokenVault } from './meta/TokenVault.js';
 import { resolveHeadlessBrowser } from './design/posterPngRenderer.js';
+import { setWindowsStartup, windowsStartupEnabled } from '../../desktop/windows-startup.mjs';
+import { createWindowsSystemBrowserOpener } from '../../desktop/windows-external.mjs';
 import {
   backupDir, controlFile, install, origin, port, profile, random, save, setup, windows, workspaceRoot
 } from '../../desktop/common.mjs';
 import { gate } from '../../desktop/protocol.mjs';
+import { createDesktopCodexProvider } from '../../desktop/codex-provider.mjs';
 import { backups, initialize, restore, setPaused, snapshot } from '../../desktop/storage.mjs';
 
 function fontAvailable() {
@@ -44,10 +46,12 @@ async function serve() {
   const tokenVault = new TokenVault({ key: config.tokenKey });
   if (!tokenVault.configured) throw new Error('Khóa mã hóa Meta không hợp lệ.');
   const runtime = await createApp({
-    customProviders: [new CodexCLIProvider({ verifyExec: true })],
+    customProviders: [createDesktopCodexProvider(workspaceRoot)],
     workspaceRoot, desktopOrigin: origin, autoSyncOnStartup: true, metaTokenVault: tokenVault, metaConfig: config.metaConfig,
+    metaCredentialVault: config.metaCredentialVault, saveMetaConfig: config.saveMetaConfig,
     publishingEnabled: config.publishing && !config.paused, schedulerEnabled: config.scheduler && !config.paused
   });
+  const openMetaLogin = createWindowsSystemBrowserOpener();
   const { aiExec, schedulerWorker, livePublishingService, connectionService, repository } = runtime;
   const busy = () => writes > 0 || aiExec.queue.isProcessing || schedulerWorker.running;
   const idleError = 'Đang xử lý tác vụ hoặc ghi dữ liệu. Vui lòng thử lại sau khi hoàn tất.';
@@ -84,9 +88,20 @@ async function serve() {
         scheduler: !schedulerWorker.stopped, schedulerConfigured: config.scheduler,
         publishing: config.publishing, paused: config.paused, browser: Boolean(resolveHeadlessBrowser()),
         vietnamese: hasVietnamese, backupDir, backups: backups(),
+        autostart: windows ? windowsStartupEnabled() : false,
         boot: windows ? 'windows' : (fs.existsSync(path.join(profile, 'login-only')) ? 'login' : 'systemd')
       });
     } catch (err) { next(err); }
+  });
+
+  app.post('/api/meta/oauth/open', express.json({ limit: '1kb' }), async (req, res, next) => {
+    try {
+      if (!windows) return res.status(404).json({ error: 'Mở Facebook Login bằng browser hệ thống chỉ khả dụng trên Windows.' });
+      if (req.body?.for !== 'fanpages') return res.status(400).json({ error: 'Chỉ hỗ trợ luồng đăng nhập từ Quản lý Fanpage.' });
+      const authorizationUrl = await connectionService.oauthService.createAuthorizationUrl(true);
+      await openMetaLogin(authorizationUrl);
+      return res.json({ opened: true });
+    } catch (error) { return next(error); }
   });
 
   app.get('/api/service/internet', async (_req, res) => {
@@ -96,6 +111,18 @@ async function serve() {
       });
       res.json({ reachable: result.status === 204 });
     } catch { res.json({ reachable: false }); }
+  });
+
+  app.post('/api/service/autostart', express.json({ limit: '1kb' }), (req, res, next) => {
+    try {
+      if (!windows) return res.status(404).json({ error: 'Tùy chọn này chỉ dùng trên Windows.' });
+      if (req.body?.confirm !== 'autostart' || typeof req.body.enabled !== 'boolean') {
+        return res.status(400).json({ error: 'Trạng thái khởi động không hợp lệ.' });
+      }
+      if (changing || busy()) return res.status(409).json({ error: idleError });
+      setWindowsStartup(req.body.enabled);
+      return res.json({ ok: true, autostart: req.body.enabled });
+    } catch (error) { return next(error); }
   });
 
   app.post('/api/service/:action', express.json({ limit: '1kb' }), async (req, res, next) => {

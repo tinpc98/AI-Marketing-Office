@@ -3,6 +3,7 @@ import path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { parseEnv } from 'node:util';
 import { createEmptyDb } from '../BackEnd/src/repositories/JsonMarketingRepository.js';
+import { MetaCredentialVault } from '../BackEnd/src/meta/MetaCredentialVault.js';
 import { createBackup, readAndVerifyBackup } from '../scripts/backup-core.mjs';
 import { backupDir, install, privateDirectory, profile, save, workspaceRoot } from './common.mjs';
 
@@ -13,6 +14,13 @@ const dbPath = 'data/v2-db.json';
 const backupName = /^backup-\d{8}T\d{6}Z-[a-f0-9]{6}$/;
 const previous = path.join(profile, 'workspace.previous');
 const json = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
+
+function setEnvValue(contents, key, value) {
+  const pattern = new RegExp(`^\\s*${key}\\s*=`, 'i');
+  const lines = String(contents ?? '').split(/\r?\n/).filter((line) => !pattern.test(line));
+  lines.push(`${key}=${value}`);
+  return lines.filter((line, index) => line || index < lines.length - 1).join('\n').replace(/\n*$/, '\n');
+}
 
 export const snapshot = () => createBackup({ workspaceRoot, backupDir });
 export const backups = () => fs.readdirSync(backupDir, { withFileTypes: true })
@@ -73,14 +81,35 @@ export function initialize() {
     fs.chmodSync(config, 0o600);
     fs.chmodSync(keyFile, 0o600);
   }
-  const env = parseEnv(fs.readFileSync(config, 'utf8'));
+  let envText = fs.readFileSync(config, 'utf8');
+  const env = parseEnv(envText);
+  const credentialVault = new MetaCredentialVault({ filePath: path.join(profile, 'meta-app-secret.dpapi.json') });
+  if (!credentialVault.hasSecret() && env.META_APP_SECRET) {
+    credentialVault.write(env.META_APP_SECRET);
+    envText = envText.split(/\r?\n/).filter((line) => !/^\s*META_APP_SECRET\s*=/i.test(line)).join('\n') + '\n';
+    save(config, envText);
+  }
   const publishing = env.PUBLISHING_ENABLED === 'true';
   const scheduler = env.SCHEDULER_ENABLED === 'true';
   return {
     version, publishing, scheduler, paused: fs.existsSync(paused),
     tokenKey: fs.readFileSync(keyFile, 'utf8').trim(),
-    metaConfig: { appId: env.META_APP_ID || '', appSecret: env.META_APP_SECRET || '',
-      redirectUri: env.META_REDIRECT_URI || '', graphVersion: env.META_GRAPH_API_VERSION || 'v27.0' }
+    metaCredentialVault: credentialVault,
+    metaConfig: { appId: env.META_APP_ID || '',
+      redirectUri: env.META_REDIRECT_URI || '', graphVersion: env.META_GRAPH_API_VERSION || 'v27.0' },
+    saveMetaConfig: ({ appId, redirectUri, appSecret: nextSecret, clearSecret = false }) => {
+      const current = parseEnv(fs.readFileSync(config, 'utf8'));
+      if (typeof nextSecret === 'string' && nextSecret.trim()) credentialVault.write(nextSecret.trim());
+      else if (clearSecret) credentialVault.clear();
+      let next = fs.readFileSync(config, 'utf8');
+      const savedAppId = String(appId ?? current.META_APP_ID ?? '').trim();
+      const savedRedirectUri = String(redirectUri ?? current.META_REDIRECT_URI ?? '').trim();
+      next = setEnvValue(next, 'META_APP_ID', savedAppId);
+      next = setEnvValue(next, 'META_REDIRECT_URI', savedRedirectUri);
+      next = next.split(/\r?\n/).filter((line) => !/^\s*META_APP_SECRET\s*=/i.test(line)).join('\n') + '\n';
+      save(config, next);
+      return { appId: savedAppId, redirectUri: savedRedirectUri, appSecretConfigured: credentialVault.hasSecret() };
+    }
   };
 }
 
@@ -101,7 +130,7 @@ export function restore(id) {
     seed(staging);
     save(path.join(staging, dbPath), JSON.stringify(db, null, 2));
     const connection = path.join(staging, 'data/meta-connections.json');
-    if (fs.existsSync(connection) && json(connection).schema_version !== 1) throw new Error('Phiên bản kết nối Meta không hợp lệ.');
+    if (fs.existsSync(connection) && ![1, 2].includes(json(connection).schema_version)) throw new Error('Phiên bản kết nối Meta không hợp lệ.');
     const before = snapshot();
     // Old schedules must be reviewed before live publishing can resume.
     setPaused(true);

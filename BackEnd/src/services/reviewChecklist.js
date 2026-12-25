@@ -56,13 +56,16 @@ export function getReviewChecklistIssues(post, mediaList = []) {
     else issues.push(`Mục "${key}" chưa được kiểm tra.`);
   }
 
-  const attachedMedia = post.override_asset_id
-    ? mediaList.find((media) => media.id === post.override_asset_id)
-    : mediaList.find((media) => media.post_uid === post.uid);
-  if (attachedMedia && attachedMedia.rights_status !== 'verified') {
+  const attachedIds = Array.isArray(post.override_asset_ids) && post.override_asset_ids.length
+    ? post.override_asset_ids
+    : post.override_asset_id ? [post.override_asset_id] : [];
+  const attachedMedia = attachedIds.length
+    ? attachedIds.map((id) => mediaList.find((media) => media.id === id)).filter(Boolean)
+    : mediaList.filter((media) => media.post_uid === post.uid);
+  if (attachedMedia.some((media) => media.rights_status !== 'verified')) {
     issues.push('Tài nguyên gắn với bài chưa được xác nhận quyền sử dụng trong Media Library.');
   }
-  if (attachedMedia && normalizeCriterion(checklist.items?.asset_rights) === 'not_applicable') {
+  if (attachedMedia.length > 0 && normalizeCriterion(checklist.items?.asset_rights) === 'not_applicable') {
     issues.push('Không thể ghi quyền sử dụng asset là không áp dụng khi bài đang gắn media.');
   }
 

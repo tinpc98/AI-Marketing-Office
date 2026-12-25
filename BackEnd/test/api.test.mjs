@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../src/app.js';
 import { computeEffectiveContentHash } from '../src/services/v1SyncService.js';
+import { initialRunActivity } from './v21-fixture.mjs';
 
 const REAL_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -18,15 +19,27 @@ function makeIsolatedWorkspace() {
   fs.mkdirSync(path.join(workspaceRoot, 'knowledge', 'fanpages'), { recursive: true });
   fs.mkdirSync(path.join(workspaceRoot, 'knowledge', 'templates'), { recursive: true });
   fs.mkdirSync(path.join(workspaceRoot, '.agents', 'skills'), { recursive: true });
-  fs.mkdirSync(path.join(workspaceRoot, 'output'), { recursive: true });
+  const outputDir = path.join(workspaceRoot, 'output');
+  const runDir = path.join(outputDir, 'run-20261210-v1');
+  fs.mkdirSync(path.join(runDir, 'assets'), { recursive: true });
+  fs.mkdirSync(path.join(runDir, 'video-scripts'), { recursive: true });
 
-  // Copy V1 skills, topics, template, sample fanpage, and verified run-20261210-v1 into isolated sandbox
+  // Copy source-controlled test fixtures rather than ignored user output.
   fs.cpSync(path.join(REAL_ROOT, '.agents', 'skills'), path.join(workspaceRoot, '.agents', 'skills'), { recursive: true });
   fs.copyFileSync(path.join(REAL_ROOT, 'knowledge', 'topics.json'), path.join(workspaceRoot, 'knowledge', 'topics.json'));
   fs.copyFileSync(path.join(REAL_ROOT, 'knowledge', 'content-categories.json'), path.join(workspaceRoot, 'knowledge', 'content-categories.json'));
   fs.copyFileSync(path.join(REAL_ROOT, 'knowledge', 'templates', 'fanpage.json'), path.join(workspaceRoot, 'knowledge', 'templates', 'fanpage.json'));
   fs.copyFileSync(path.join(REAL_ROOT, 'knowledge', 'fanpages', 'fpt-football.json'), path.join(workspaceRoot, 'knowledge', 'fanpages', 'fpt-football.json'));
-  fs.cpSync(path.join(REAL_ROOT, 'output', 'run-20261210-v1'), path.join(workspaceRoot, 'output', 'run-20261210-v1'), { recursive: true });
+  fs.copyFileSync(path.join(REAL_ROOT, 'BackEnd', 'test', 'v21-initial-run.posts.json'), path.join(runDir, 'posts.json'));
+  fs.copyFileSync(path.join(REAL_ROOT, 'BackEnd', 'test', 'v21-initial-run.sources.json'), path.join(runDir, 'sources.json'));
+  fs.writeFileSync(path.join(runDir, 'assets', 'post-20261210-01.png'), Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/bU8AAAAASUVORK5CYII=', 'base64'));
+  fs.writeFileSync(path.join(runDir, 'assets', 'post-20261210-02.png'), Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/bU8AAAAASUVORK5CYII=', 'base64'));
+  fs.writeFileSync(path.join(runDir, 'assets', 'post-20261210-03.png'), Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/bU8AAAAASUVORK5CYII=', 'base64'));
+  fs.writeFileSync(path.join(runDir, 'video-scripts', 'video-20261210-02.md'), '# Kịch bản fixture\n\nNội dung test cục bộ.\n', 'utf8');
+  fs.writeFileSync(path.join(runDir, 'activity.jsonl'), initialRunActivity().map((event) => JSON.stringify(event)).join('\n') + '\n', 'utf8');
   updateFixtureHotline(workspaceRoot);
 
   return { tmp, workspaceRoot, dataDir };
@@ -41,11 +54,6 @@ function updateFixtureHotline(workspaceRoot) {
     post.visual.description = post.visual.description.replaceAll('0342/582.999', '0342.582.999');
   }
   fs.writeFileSync(postsPath, JSON.stringify(posts, null, 2), 'utf8');
-  const assetsDir = path.join(runDir, 'assets');
-  for (const name of fs.readdirSync(assetsDir).filter((name) => name.endsWith('.html'))) {
-    const assetPath = path.join(assetsDir, name);
-    fs.writeFileSync(assetPath, fs.readFileSync(assetPath, 'utf8').replaceAll('0342/582.999', '0342.582.999'), 'utf8');
-  }
 }
 
 async function startTestServer(sandbox, autoSyncOnStartup = false, appOptions = {}) {
@@ -196,8 +204,13 @@ test('Calendar bulk scheduling requires approval and a current approved hash', a
       category: 'evergreen', conflict_detected: false, verified_content_matches_source: true, notes: 'Review passed',
       items: { brand_tone: 'pass', formatting_and_footer: 'pass', asset_rights: 'pass' }
     };
-    const attachedMedia = before.media.find((item) => item.run_id === post.run_id && item.relative_path === `${post.run_id}/${post.v1_visual.asset_path}`);
-    if (attachedMedia) attachedMedia.rights_status = 'verified';
+    const attachedIds = Array.isArray(post.override_asset_ids) && post.override_asset_ids.length
+      ? post.override_asset_ids
+      : post.override_asset_id ? [post.override_asset_id] : [];
+    const attachedMedia = before.media.filter((item) => attachedIds.length
+      ? attachedIds.includes(item.id)
+      : item.post_uid === post.uid);
+    for (const media of attachedMedia) media.rights_status = 'verified';
     post.approved_hash = computeEffectiveContentHash(post, { workspaceRoot: sb.workspaceRoot, dataDir: sb.dataDir, mediaList: before.media });
     post.approved_at = new Date().toISOString();
     await srv.repository.saveState(before);
@@ -351,12 +364,21 @@ test('BackEnd V2 full integration: fanpages, tasks, V1 sync, idempotency, approv
     assert.equal(incompleteBatchApproval.data.approved.length, 0);
     assert.match(incompleteBatchApproval.data.skipped[0].reason, /checklist/i);
 
-    const mediaForTarget = postsList.data.posts.find((post) => post.uid === 'run-20261210-v1::post-20261210-02').effective_media;
-    const rightsUpdated = await apiJson(srvObj.baseUrl, `/api/media/${encodeURIComponent(mediaForTarget.id)}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ rights_status: 'verified' })
-    });
-    assert.equal(rightsUpdated.data.media.rights_status, 'verified');
+    const approvalState = await srvObj.repository.getState();
+    const approvalPost = approvalState.posts.find((post) => post.uid === 'run-20261210-v1::post-20261210-02');
+    const attachedIds = Array.isArray(approvalPost.override_asset_ids) && approvalPost.override_asset_ids.length
+      ? approvalPost.override_asset_ids
+      : approvalPost.override_asset_id ? [approvalPost.override_asset_id] : [];
+    const attachedMedia = approvalState.media.filter((media) => attachedIds.length
+      ? attachedIds.includes(media.id)
+      : media.post_uid === approvalPost.uid);
+    for (const media of attachedMedia) {
+      const rightsUpdated = await apiJson(srvObj.baseUrl, `/api/media/${encodeURIComponent(media.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ rights_status: 'verified' })
+      });
+      assert.equal(rightsUpdated.data.media.rights_status, 'verified');
+    }
 
     const checklist = await apiJson(srvObj.baseUrl, `/api/posts/${targetUid}/review-checklist`, {
       method: 'POST',
@@ -370,7 +392,7 @@ test('BackEnd V2 full integration: fanpages, tasks, V1 sync, idempotency, approv
     assert.equal(checklist.status, 200);
 
     const approveRes = await apiJson(srvObj.baseUrl, `/api/posts/${targetUid}/approve`, { method: 'POST' });
-    assert.equal(approveRes.status, 200);
+    assert.equal(approveRes.status, 200, JSON.stringify(approveRes.data));
     assert.equal(approveRes.data.post.v2_status, 'approved');
 
     const editAfterApprove = await apiJson(srvObj.baseUrl, `/api/posts/${targetUid}`, {

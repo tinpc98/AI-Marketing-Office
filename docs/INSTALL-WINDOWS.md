@@ -1,31 +1,46 @@
-# Cài AI Marketing Office 3.0 trên Windows
+# Cài AI Marketing Office 3.1.6 trên Windows
 
-**Trạng thái** — Đã tạo bộ cài NSIS x64 và kiểm tra tính toàn vẹn bằng 7-Zip trên Ubuntu. Chưa cài, chạy, nâng cấp, kiểm tra Task Scheduler hay gỡ trên máy Windows. Tệp chưa ký Authenticode.
+## Windows 3.1.6 hiện đang cài
 
-## Cài và mở lần đầu
+- EXE: `release/AI-Marketing-Office-3.1.6-win-x64.exe` (23,694,460 bytes), SHA-256 `9f1d0e0560d47b250e5e65825450333e2b6862b7edb3aaf5cf56b5d46a536b7d`.
+- Đã cài sau khi backup `backup-20261224T060801Z-f72da0` được xác minh (15 tệp, manifest/hash PASS).
+- `npm run test:desktop`: PASS. Chrome UI PASS: account ChatGPT còn kết nối, model `gpt-6.3-astra` lưu được, Trưởng phòng/Kho Content/Kho Media hiển thị campaign.
+- Campaign Scheduler đã chạy đúng một job; không đăng Facebook. Facebook live vẫn BLOCKED do Meta.
 
-1. Dùng máy Windows 10/11 x64 có Edge hoặc Chrome và một tài khoản Windows thông thường. Chỉ dùng bộ cài từ nguồn tin cậy. Có thể đối chiếu SHA-256 với [SHA256SUMS](../release/SHA256SUMS) bằng `Get-FileHash` trong PowerShell.
-2. Mở `release\AI-Marketing-Office-3.0.0-win-x64.exe`. Cài cho chính tài khoản sử dụng phần mềm. Không chạy toàn bộ ứng dụng bằng tài khoản quản trị khác.
-3. Mở **AI Marketing Office** từ Desktop hoặc Start Menu. Chờ màn hình kết nối dịch vụ chuyển sang Tổng quan. Edge hoặc Chrome mở cửa sổ ứng dụng. Khi không tìm thấy hai trình duyệt này, trình duyệt mặc định sẽ mở trang cục bộ. Chức năng PNG cần Chrome, Edge hoặc Chromium.
-4. Kiểm tra **Quản lý dịch vụ**. Lần đầu chưa có Fanpage. Tạo hồ sơ hoặc [chuyển dữ liệu V3](UPGRADE-GUIDE.md) trước khi giao việc.
+## Windows 3.1.2 — lịch sử cài đặt
 
-Bộ cài có Node.js và React production. Không cần cài Node, npm, Vite hoặc IDE để vận hành. Đường dẫn chương trình là `%LOCALAPPDATA%\Programs\AI Marketing Office`. Dữ liệu riêng của tài khoản nằm ở `%LOCALAPPDATA%\AI Marketing Office`.
+Đã build và cài đè bản 3.1.2 theo xác nhận của chủ dự án. EXE cục bộ là `release/AI-Marketing-Office-3.1.2-win-x64.exe` (23,681,530 byte), SHA-256 `ca9631f24bafa1fc02551918806bf165fe05ca63feda5d816e7c9192e5d1e04d`. Sidecar và `release/SHA256SUMS` đã xác minh.
 
-## Tự khởi động
+Smoke test xác nhận Backend 3.1.2, shortcut Desktop/Start Menu trỏ tới launcher, Codex CLI 0.172.0 dùng ChatGPT, startup off và Scheduler/publishing off. Dữ liệu giữ nguyên theo backup đã xác minh. Bản cài unsigned; không phát hành ra Internet.
 
-Mặc định Windows khởi chạy dịch vụ khi tài khoản đăng nhập, qua mục `AIMarketingOffice` trong `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`. Có thể tắt trong **Settings → Apps → Startup**. Cửa sổ giao diện chỉ mở khi bấm biểu tượng.
+Các hướng dẫn bên dưới là lịch sử cài đặt 3.1.0; nguyên tắc giữ dữ liệu và đường dẫn profile vẫn áp dụng cho 3.1.2.
 
-Nếu cần chạy **ngay khi máy bật, trước đăng nhập**, thực hiện một lần trong Task Scheduler của Windows.
+## Bộ cài
 
-1. Mở **Task Scheduler → Import Task** với quyền cho phép tạo trigger khi khởi động.
-2. Chọn tệp `AI Marketing Office - S-1-….xml` trong thư mục chương trình. Bộ cài tạo tệp theo SID của tài khoản hiện tại.
-3. Giữ tên tác vụ mặc định và đúng tài khoản đã cài. Kiểm tra **At startup**, **Run whether user is logged on or not**, đối số `--background` và bỏ chọn **Run with highest privileges**. Xác nhận trực tiếp với Windows nếu hệ điều hành yêu cầu. Ứng dụng không thu hoặc lưu mật khẩu. Nếu chính sách máy không cho phép, dùng chế độ mặc định.
-4. Kiểm tra **Last Run Result** sau lần khởi động tiếp theo. Nếu đã bật chế độ này, có thể tắt mục Startup khi đăng nhập. Hai lần mở không tạo thêm Backend vì tiến trình chiếm cổng trước khi đọc dữ liệu và bật Scheduler.
+Bộ cài 3.1.0 đã được tạo cục bộ: `release/AI-Marketing-Office-3.1.0-win-x64.exe` (23,679,472 bytes), SHA-256 `301fa00d798b81ba8af3568af2088308614c3831e7d0bb7b5faddf4e7ec1fe99`. Đối chiếu `release/SHA256SUMS`. Artifact đã qua kiểm tra PE/kiến trúc và hash; chưa cài hoặc kiểm thử cài đè bản 3.0.3 đang vận hành. Đây là artifact local, không phải phát hành Internet.
 
-[Microsoft phân biệt hai trigger lúc bật máy và đăng nhập](https://learn.microsoft.com/en-us/powershell/module/scheduledtasks/new-scheduledtasktrigger). [Kiểu đăng nhập của tác vụ](https://learn.microsoft.com/en-us/windows/win32/api/taskschd/ne-taskschd-task_logon_type) ảnh hưởng đến truy cập mạng.
+Ứng dụng hỗ trợ Windows 10/11 x64, cài riêng cho user hiện tại. Build dùng bootstrap NSIS x86 và payload Node.js win-x64. Bộ cài chưa được ký Authenticode.
 
-## Dừng, khởi động lại và gỡ
+## Cài và mở
 
-- Vào **Quản lý dịch vụ** để tạm dừng đăng, khởi động lại hoặc dừng an toàn. Bấm biểu tượng để chạy lại. Nếu Backend không mở, xem `startup.log` trong thư mục dữ liệu, kiểm tra cổng 39831 và quyền ghi của tài khoản.
-- Trước khi gỡ, tạo bản sao và dừng an toàn. Nếu đã nhập tác vụ khi khởi động, xóa tác vụ đó trong Task Scheduler bằng tài khoản đã tạo. Bộ gỡ cũng thử bỏ tác vụ theo tên mặc định nếu có quyền.
-- Chọn **Settings → Apps → Installed apps → AI Marketing Office → Uninstall** hoặc dùng mục gỡ trong Start Menu. Bộ gỡ xóa shortcut, mục Startup và tệp chương trình đã cài. Thư mục dữ liệu và khóa mã hóa của bạn được giữ lại.
+1. Xác minh SHA-256 của EXE bằng `Get-FileHash -Algorithm SHA256` và đối chiếu `release/SHA256SUMS`.
+2. Chạy installer cho tài khoản Windows hiện tại. Không cần quyền Admin/UAC.
+3. Mở AI Marketing Office từ Desktop hoặc Start Menu. Backend chỉ bind `127.0.0.1:39831`; không forward port hoặc mở ra Internet.
+4. Dữ liệu ứng dụng ở `%LOCALAPPDATA%\AI Marketing Office`; chương trình ở `%LOCALAPPDATA%\Programs\AI Marketing Office`. Nâng cấp không đặt dữ liệu vào thư mục chương trình.
+5. Xem [hướng dẫn sử dụng](USER-GUIDE.md) và [cấu hình Meta](META-FACEBOOK-SETUP.md). Live publishing và scheduler mặc định tắt.
+
+## Dịch vụ nền và tự khởi động
+
+Đóng cửa sổ trình duyệt không dừng Backend/Scheduler. Tùy chọn **Khởi động cùng Windows** mặc định tắt; khi bật, Backend bắt đầu sau khi user đăng nhập. Ứng dụng không lưu mật khẩu Windows và không chạy service trước khi user đăng nhập.
+
+Dùng mục **Quản lý dịch vụ** để dừng, khởi động lại, sao lưu và phục hồi. Lịch đã lưu tồn tại qua restart; máy phải đang chạy và có mạng tại giờ lịch mới có thể gửi request Meta.
+
+## Gỡ cài đặt
+
+Uninstaller xóa chương trình, shortcut và mục autostart; dữ liệu, workspace, backup và credential trong profile được giữ lại. Sao lưu profile trước khi gỡ nếu cần chuyển máy. DPAPI CurrentUser credential chỉ giải mã được dưới cùng user/profile Windows.
+
+## Build từ mã nguồn
+
+Build 3.1.0 cần Windows x64, Node.js 22+, npm và NSIS 3.x. Chạy `npm run release`; script cài dependency theo từng `package-lock.json`, tải Node runtime có kiểm tra SHA-256 và tạo installer. Không sao chép `node_modules` từ hệ điều hành khác. Build không cần Python, 7-Zip, Chrome/Edge hoặc công cụ Ubuntu. Khi chạy ứng dụng, poster PNG cần Chrome, Edge hoặc Chromium headless.
+
+Artifact được tạo cục bộ, không tự cài đè ứng dụng đang chạy, không ký số và không phát hành ra Internet. `npm run test:desktop` yêu cầu bản tương ứng đã cài; không chạy trên máy vận hành nếu chưa chủ động cho phép thay bản đang cài. Build EXE và smoke test source không tự chứng minh OAuth Facebook hoặc đăng bài thật.

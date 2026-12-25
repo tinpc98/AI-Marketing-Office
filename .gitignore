@@ -23,5 +23,6 @@ release/*.deb
 release/*.exe
 release/SHA256SUMS
 .build-tools/
+.build-tmp/
 release/*.deb.sha256
 release/quarantine/

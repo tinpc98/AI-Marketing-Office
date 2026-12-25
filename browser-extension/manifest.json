@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "AI Marketing Office — Facebook Planner Handoff",
+  "version": "0.1.0",
+  "description": "Chuyển thủ công caption và poster đã duyệt từ AI Marketing Office sang Meta Business Suite.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAnxs2HExfqILTDMU1k0a8LJ20eQoP1VPXP4kt5bSAyCRB6KYEYzZEBzqRI3DixzZDTBrdINqdgQF4vcMhzykx1VJmsyO8fRyKSHVMh34Ysvvxt3yG13mVH7TA2BiiKQ9y1ALkXqk+OYaGwlacadoC/tRgautDXDWdvQ5Tsx5iwf6b5WUEeXYp8zaW8FeaLQVgWuSDX3LIm4/lbbw/k0P7YmiulMNRG228XwOHW0A2HbTTZlvevZO83jYpIHEW9ynYyihMYc6pgH7dOxkqC5bNxU3956O5ofVIlBnYZB8OFM/eUZRKKgXgeJIBgsYSiP5UZvNvTJa9w9/qOkhFvYWwXwIDAQAB",
+  "permissions": ["nativeMessaging", "clipboardWrite", "downloads", "storage"],
+  "action": {
+    "default_title": "Bàn giao bài đã duyệt cho Meta Business Suite",
+    "default_popup": "popup.html"
+  }
+}

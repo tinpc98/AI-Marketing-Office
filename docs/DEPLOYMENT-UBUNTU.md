@@ -1,5 +1,7 @@
 # Triển khai AI Marketing Office trên Ubuntu Server 24.04 LTS
 
+> **Tài liệu lịch sử:** Bộ cấu hình dưới đây thuộc nhánh hướng dẫn Ubuntu cũ. Release desktop 3.0.3 chỉ build/test Windows x64; không cài systemd/Nginx, không cấu hình HTTPS và không deploy ra Internet trong đợt hiện tại.
+
 ## Phạm vi và trạng thái
 
 Đây là hướng dẫn và bộ cấu hình mẫu; phiên làm việc hiện tại chưa có Ubuntu/WSL hoặc Chromium để chạy kiểm thử Linux. Chưa cài Nginx, tạo systemd unit, bật firewall, cấp chứng chỉ hay triển khai ra Internet. Chỉ thực hiện các bước mở cổng và kích hoạt service sau khi chủ dự án yêu cầu. Ứng dụng hiện chưa có lớp đăng nhập người dùng; HTTPS và allowlist Host/Origin không thay thế authentication. Không public app lên Internet khi chưa bổ sung lớp truy cập phù hợp.

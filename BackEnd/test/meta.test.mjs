@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ConnectionRepository } from '../src/meta/ConnectionRepository.js';
 import { TokenVault } from '../src/meta/TokenVault.js';
+import { MetaCredentialVault } from '../src/meta/MetaCredentialVault.js';
 import { MetaGraphClient, MetaGraphError } from '../src/meta/MetaGraphClient.js';
 import { MetaOAuthService, REQUIRED_META_PERMISSIONS } from '../src/meta/MetaOAuthService.js';
 import { FacebookPageService } from '../src/meta/FacebookPageService.js';
@@ -31,18 +32,159 @@ test('TokenVault encrypts tokens and ConnectionRepository persists ciphertext on
   try {
     const token = 'user-token-secret-123456';
     const key = Buffer.alloc(32, 11).toString('base64');
-    const vault = new TokenVault({ key });
+    const vault = new TokenVault({ key, useDpapi: false });
     assert.equal(vault.open(vault.seal(token)), token);
-    assert.throws(() => new TokenVault({ key: Buffer.alloc(32, 12) }).open(vault.seal(token)), /Unable to decrypt/);
+    assert.throws(() => new TokenVault({ key: Buffer.alloc(32, 12), useDpapi: false }).open(vault.seal(token)), /Unable to decrypt/);
 
     const repository = await new ConnectionRepository(root).init();
-    await repository.saveConnection({ user_token_encrypted: vault.seal(token), status: 'connected' }, [{
+    await repository.saveConnection({ user_id: 'user-1', user_token_encrypted: vault.seal(token), status: 'connected' }, [{
       page_id: 'page-1', page_token_encrypted: vault.seal('page-token-secret-123456'), status: 'available'
     }]);
     const persisted = fs.readFileSync(path.join(root, 'meta-connections.json'), 'utf8');
     assert.equal(persisted.includes(token), false);
     assert.equal(persisted.includes('page-token-secret-123456'), false);
-    assert.equal(vault.open((await repository.getState()).connection.user_token_encrypted), token);
+    const state = await repository.getState();
+    assert.equal(state.schema_version, 2);
+    assert.equal(vault.open(state.accounts[0].user_token_encrypted), token);
+    assert.equal(vault.open(state.pages[0].account_links[0].page_token_encrypted), 'page-token-secret-123456');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Windows DPAPI vault envelopes App Secret and access tokens without storing plaintext', () => {
+  const root = tempDir();
+  try {
+    const protectData = (data, entropy, scope) => {
+      assert.equal(scope, 'CurrentUser');
+      return Buffer.concat([Buffer.from('protected:'), Buffer.from(data), Buffer.from(':') , Buffer.from(entropy)]);
+    };
+    const unprotectData = (data, entropy, scope) => {
+      assert.equal(scope, 'CurrentUser');
+      const raw = Buffer.from(data).toString('utf8');
+      const prefix = 'protected:';
+      const suffix = ':' + Buffer.from(entropy).toString('utf8');
+      assert.ok(raw.startsWith(prefix) && raw.endsWith(suffix));
+      return Buffer.from(raw.slice(prefix.length, -suffix.length));
+    };
+    const dpapi = { protectData, unprotectData };
+    const vault = new MetaCredentialVault({ filePath: path.join(root, 'app-secret.json'), dpapi });
+    vault.write('fixture-secret-123456');
+    assert.equal(vault.read(), 'fixture-secret-123456');
+    assert.doesNotMatch(fs.readFileSync(vault.filePath, 'utf8'), /fixture-secret-123456/);
+
+    const tokenVault = new TokenVault({ key: Buffer.alloc(32, 3), useDpapi: true, dpapi });
+    const envelope = tokenVault.seal('fixture-token-123456');
+    assert.equal(envelope.version, 2);
+    assert.equal(tokenVault.open(envelope), 'fixture-token-123456');
+    assert.doesNotMatch(JSON.stringify(envelope), /fixture-token-123456/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('Windows token writes fail closed when CurrentUser DPAPI fails while legacy AES tokens remain readable', () => {
+  const key = Buffer.alloc(32, 43).toString('base64');
+  const legacyVault = new TokenVault({ key, useDpapi: false });
+  const legacyEnvelope = legacyVault.seal('legacy-token-fixture-123456');
+  assert.equal(legacyEnvelope.algorithm, 'A256GCM');
+
+  const brokenDpapi = {
+    protectData() { throw new Error('Encryption/Decryption failed. Error code: 2'); },
+    unprotectData() { throw new Error('Encryption/Decryption failed. Error code: 2'); }
+  };
+  const windowsVault = new TokenVault({ key, useDpapi: true, dpapi: brokenDpapi });
+  assert.equal(windowsVault.open(legacyEnvelope), 'legacy-token-fixture-123456');
+  assert.throws(() => windowsVault.seal('new-token-fixture-123456'), /Error code: 2/);
+});
+
+test('ConnectionRepository migrates v1 with a sidecar backup and keeps multiple account grants on one deduplicated Page', async () => {
+  const root = tempDir();
+  try {
+    const key = Buffer.alloc(32, 21).toString('base64');
+    const vault = new TokenVault({ key, useDpapi: false });
+    const file = path.join(root, 'meta-connections.json');
+    fs.mkdirSync(root, { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({
+      schema_version: 1, revision: 4, pending_oauth: [],
+      connection: {
+        user_id: 'user-1', user_name: 'First', status: 'connected',
+        user_token_encrypted: vault.seal('user-token-one-123456')
+      },
+      pages: [{ page_id: '1001', name: 'Shared page', page_token_encrypted: vault.seal('page-token-one-123456'), tasks: ['CREATE_CONTENT'], status: 'available', linked_profile_id: 'local-page' }]
+    }, null, 2));
+    const repository = await new ConnectionRepository(root).init();
+    assert.equal(fs.existsSync(file + '.schema-1.bak'), true);
+    let state = await repository.getState();
+    assert.equal(state.schema_version, 2);
+    assert.equal(state.accounts.length, 1);
+    assert.equal(state.accounts[0].account_id, 'meta-user-1');
+    assert.equal(state.pages.length, 1);
+    assert.equal(state.pages[0].linked_profile_id, 'local-page');
+
+    await repository.saveConnection({
+      user_id: 'user-2', user_name: 'Second', status: 'connected',
+      user_token_encrypted: vault.seal('user-token-two-123456')
+    }, [{ page_id: '1001', name: 'Shared page', page_token_encrypted: vault.seal('page-token-two-123456'), tasks: ['CREATE_CONTENT'], status: 'available' }]);
+    await repository.saveConnection({
+      user_id: 'user-2', user_name: 'Second', status: 'connected',
+      user_token_encrypted: vault.seal('user-token-two-123456')
+    }, [
+      { page_id: '1001', name: 'Shared page', page_token_encrypted: vault.seal('page-token-two-123456'), tasks: ['CREATE_CONTENT'], status: 'available' },
+      { page_id: '1002', name: 'Second page', page_token_encrypted: vault.seal('page-token-three-123456'), tasks: ['CREATE_CONTENT'], status: 'available' }
+    ]);
+    state = await repository.getState();
+    assert.equal(state.accounts.length, 2);
+    assert.equal(state.pages.length, 2);
+    assert.deepEqual(state.pages.find((page) => page.page_id === '1001').account_links.map((link) => link.account_id), ['meta-user-1', 'meta-user-2']);
+    await repository.removeAccount('meta-user-1');
+    state = await repository.getState();
+    assert.deepEqual(state.accounts.map((account) => account.account_id), ['meta-user-2']);
+    assert.deepEqual(state.pages.map((page) => page.page_id).sort(), ['1001', '1002']);
+    assert.equal(state.pages.find((page) => page.page_id === '1001').linked_profile_id, 'local-page');
+    assert.deepEqual(state.pages.find((page) => page.page_id === '1001').account_links.map((link) => link.account_id), ['meta-user-2']);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('ConnectionRepository supports one account with 20 Pages and ten accounts with 20 deduplicated Pages', async () => {
+  const root = tempDir();
+  try {
+    const vault = new TokenVault({ key: Buffer.alloc(32, 22).toString('base64'), useDpapi: false });
+    const single = await new ConnectionRepository(path.join(root, 'single')).init();
+    await single.saveConnection({
+      user_id: 'single-user', user_name: 'Single owner', status: 'connected',
+      user_token_encrypted: vault.seal('single-user-token-123456')
+    }, Array.from({ length: 20 }, (_, index) => ({
+      page_id: `single-page-${index + 1}`, name: `Page ${index + 1}`,
+      page_token_encrypted: vault.seal(`single-page-token-${index + 1}`),
+      tasks: ['CREATE_CONTENT'], status: 'available'
+    })));
+    let singleState = await single.getState();
+    assert.equal(singleState.accounts.length, 1);
+    assert.equal(singleState.pages.length, 20);
+
+    const multiple = await new ConnectionRepository(path.join(root, 'multiple')).init();
+    for (let index = 0; index < 10; index++) {
+      const pageIds = index === 0 ? ['shared-page', 'page-01']
+        : index === 1 ? ['shared-page', 'page-02']
+          : index === 9 ? ['page-17', 'page-18', 'page-19']
+          : [`page-${String(index * 2 - 1).padStart(2, '0')}`, `page-${String(index * 2).padStart(2, '0')}`];
+      await multiple.saveConnection({
+        user_id: `user-${index + 1}`, user_name: `Account ${index + 1}`, status: 'connected',
+        user_token_encrypted: vault.seal(`account-token-${index + 1}`)
+      }, pageIds.map((page_id) => ({
+        page_id, name: `Page ${page_id}`,
+        page_token_encrypted: vault.seal(`page-token-${index + 1}-${page_id}`),
+        tasks: ['CREATE_CONTENT'], status: 'available'
+      })));
+    }
+    const multipleState = await multiple.getState();
+    assert.equal(multipleState.accounts.length, 10);
+    assert.equal(multipleState.pages.length, 20);
+    assert.equal(multipleState.pages.find((page) => page.page_id === 'shared-page').account_links.length, 2);
+    assert.equal(new Set(multipleState.pages.map((page) => page.page_id)).size, 20);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -79,7 +221,7 @@ test('Meta OAuth checks HTTPS configuration, consumes one-time CSRF state, and s
   const root = tempDir();
   try {
     const repository = await new ConnectionRepository(root).init();
-    const tokenVault = new TokenVault({ key: Buffer.alloc(32, 4).toString('base64') });
+    const tokenVault = new TokenVault({ key: Buffer.alloc(32, 4).toString('base64'), useDpapi: false });
     const calls = [];
     const graphClient = {
       loginBaseUrl: 'https://www.facebook.com',
@@ -118,6 +260,14 @@ test('Meta OAuth checks HTTPS configuration, consumes one-time CSRF state, and s
       appId: 'test-app', appSecret: 'test-secret', redirectUri: 'http://localhost/callback'
     } });
     assert.equal(insecure.configurationStatus().configured, false);
+    const loopback = new MetaOAuthService({ graphClient, repository, pageService, tokenVault, config: {
+      appId: 'test-app', appSecret: 'test-secret', redirectUri: 'https://localhost/api/meta/oauth/callback'
+    } });
+    assert.equal(loopback.configurationStatus().configured, false);
+    const wrongPath = new MetaOAuthService({ graphClient, repository, pageService, tokenVault, config: {
+      appId: 'test-app', appSecret: 'test-secret', redirectUri: 'https://example.test/other-callback'
+    } });
+    assert.equal(wrongPath.configurationStatus().configured, false);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -127,7 +277,7 @@ test('MetaConnectionService separates expired, revoked, and reauthentication tok
   const root = tempDir();
   try {
     const repository = await new ConnectionRepository(root).init();
-    const tokenVault = new TokenVault({ key: Buffer.alloc(32, 9).toString('base64') });
+    const tokenVault = new TokenVault({ key: Buffer.alloc(32, 9).toString('base64'), useDpapi: false });
     const expected = new Map([[463, 'token_expired'], [458, 'token_revoked'], [460, 'reauth_required']]);
     for (const [subcode, status] of expected) {
       await repository.saveConnection({

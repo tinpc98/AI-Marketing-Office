@@ -1,4 +1,4 @@
-export function buildAntigravityBriefAndPrompt(task, fanpagesMap) {
+export function buildManualPromptBrief(task, fanpagesMap) {
   const pageLines = task.page_ids.map((pid) => {
     const fp = fanpagesMap.get(pid);
     const label = fp ? `${fp.name} (file: knowledge/fanpages/${pid}.json)` : `knowledge/fanpages/${pid}.json`;
@@ -47,7 +47,7 @@ export function buildAntigravityBriefAndPrompt(task, fanpagesMap) {
     '',
     `Quy trình & kiểm tra bắt buộc:`,
     `1. Đọc AGENTS.md, workflows/content-pipeline.md, knowledge/topics.json và các file hồ sơ Fanpage tương ứng.`,
-    `2. Phối hợp đầy đủ các vai trò cần thiết (Nam, Linh, Mai, Huy, Vy, An). Ưu tiên chạy An (Content Reviewer) trong Subagent độc lập nếu Antigravity hỗ trợ.`,
+    `2. Phối hợp đầy đủ các vai trò cần thiết (Nam, Linh, Mai, Huy, Vy, An). Chạy An (Content Reviewer) trong Subagent độc lập nếu môi trường thực thi hỗ trợ.`,
     `3. Bài thời sự (content_type: "news") phải có nguồn kiểm chứng thực tế trong research.md và sources.json; nếu thiếu nguồn phải chuyển sang blocked.`,
     `4. Không bịa giá cước, tốc độ, khuyến mại, địa bàn, cam kết hay logo chưa được cấp quyền.`,
     `5. Ghi nhật ký thực tế từng bước qua scripts/log-activity.mjs vào ${runDir}/activity.jsonl.`,

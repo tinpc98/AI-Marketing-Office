@@ -124,7 +124,12 @@ export const api = {
   getProviders: () => request<{ providers: ProviderHealth[] }>('/api/providers'),
   getJobs: () => request<{ jobs: ExecutionJob[]; active_job_id: string | null }>('/api/jobs'),
   confirmJob: (id: string) => request<{ job: ExecutionJob }>(`/api/jobs/${encodeURIComponent(id)}/confirm`, { method: 'POST' }),
+  scheduleJob: (id: string, scheduledFor: string) => request<{ job: ExecutionJob }>(`/api/jobs/${encodeURIComponent(id)}/schedule`, {
+    method: 'POST', body: JSON.stringify({ scheduled_for: scheduledFor })
+  }),
   cancelJob: (id: string) => request<{ job: ExecutionJob }>(`/api/jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST' }),
+  pauseJob: (id: string) => request<{ job: ExecutionJob }>(`/api/jobs/${encodeURIComponent(id)}/pause`, { method: 'POST' }),
+  resumeJob: (id: string) => request<{ job: ExecutionJob }>(`/api/jobs/${encodeURIComponent(id)}/resume`, { method: 'POST' }),
   retryJob: (id: string) => request<{ job: ExecutionJob }>(`/api/jobs/${encodeURIComponent(id)}/retry`, { method: 'POST' }),
   getChatHistory: () => request<{ messages: ChatDispatchMessage[] }>('/api/chat-dispatch/history'),
   submitChatDispatch: (payload: {
@@ -345,15 +350,50 @@ export const api = {
   }),
   getSettings: () => request<SettingsData>('/api/settings'),
   getMetaStatus: () => request<MetaConnectionStatus>('/api/meta/status'),
+  saveMetaConfig: (payload: { app_id?: string; redirect_uri?: string; app_secret?: string; clear_app_secret?: boolean }) =>
+    request<MetaConnectionStatus['configuration']>('/api/meta/config', { method: 'PUT', body: JSON.stringify(payload) }),
   startMetaOAuth: (forFanpages = false) => request<{ authorization_url: string }>('/api/meta/oauth/start' + (forFanpages ? '?for=fanpages' : '')),
+  openMetaLoginFromFanpages: () => request<{ opened: true }>('/api/meta/oauth/open', {
+    method: 'POST', body: JSON.stringify({ for: 'fanpages' })
+  }),
+  addMetaPageToken: (page_access_token: string) => request<MetaConnectionStatus>('/api/meta/test-token', {
+    method: 'POST', body: JSON.stringify({ page_access_token, confirm: true })
+  }),
   importMetaPages: (page_ids: string[]) => request<{ imported_count: number; imported: FanpageConfig[] }>('/api/meta/pages/import', {
     method: 'POST', body: JSON.stringify({ page_ids, confirmed: true })
   }),
-  verifyMeta: () => request<MetaConnectionStatus>('/api/meta/verify', { method: 'POST' }),
+  verifyMeta: (account_id?: string) => request<MetaConnectionStatus>('/api/meta/verify', {
+    method: 'POST', body: JSON.stringify(account_id ? { account_id } : {})
+  }),
   linkMetaPage: (pageId: string, localProfileId: string) => request<MetaConnectionStatus>(`/api/meta/pages/${encodeURIComponent(pageId)}/link`, {
     method: 'POST',
     body: JSON.stringify({ local_profile_id: localProfileId })
   }),
-  syncMetaPage: (pageId: string) => request<{ page: Record<string, unknown>; synced: boolean; note: string }>(`/api/meta/pages/${encodeURIComponent(pageId)}/sync`, { method: 'POST' }),
-  disconnectMeta: () => request<{ connected: boolean; remote_revoked: boolean; revoke_error: string | null }>('/api/meta/disconnect', { method: 'POST' })
+  syncMetaPage: (pageId: string, account_id?: string) => request<{ page: Record<string, unknown>; synced: boolean; note: string }>(`/api/meta/pages/${encodeURIComponent(pageId)}/sync`, {
+    method: 'POST', body: JSON.stringify(account_id ? { account_id } : {})
+  }),
+  pauseMetaPage: (pageId: string, paused: boolean) => request<MetaConnectionStatus>(`/api/meta/pages/${encodeURIComponent(pageId)}/pause`, {
+    method: 'POST', body: JSON.stringify({ paused })
+  }),
+  disconnectMeta: (account_id?: string) => request<{ connected: boolean; remote_revoked: boolean; revoke_error: string | null }>('/api/meta/disconnect', {
+    method: 'POST', body: JSON.stringify(account_id ? { account_id } : {})
+  }),
+  createFacebookComposerPosts: (payload: {
+    request_id: string;
+    page_ids: string[];
+    caption: string;
+    captions_by_page?: Record<string, string>;
+    asset_ids?: string[];
+    link_url?: string;
+    action: 'draft' | 'publish_now' | 'schedule';
+    scheduled_at?: string;
+    confirm?: boolean;
+  }) => request<{
+    request_id: string;
+    action: 'draft' | 'publish_now' | 'schedule';
+    live_publishing_enabled: boolean;
+    scheduler_enabled: boolean;
+    idempotent_replay?: boolean;
+    results: Array<{ page_id: string; uid?: string; status: string; error?: string; post?: PostRecord }>;
+  }>('/api/facebook/composer', { method: 'POST', body: JSON.stringify(payload) })
 };

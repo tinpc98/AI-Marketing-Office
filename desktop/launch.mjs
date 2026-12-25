@@ -95,10 +95,11 @@ async function openWindow() {
 
 async function main() {
   setup();
-  if (windows && ['--boot-template', '--remove-boot'].includes(mode)) {
-    const { bootTemplate } = await import('./windows-boot.mjs');
-    return bootTemplate(mode === '--remove-boot');
+  if (windows && mode === '--remove-boot') {
+    const { removeWindowsBoot } = await import('./windows-boot.mjs');
+    return removeWindowsBoot();
   }
+  if (windows && mode === '--boot-template') throw new Error('Tác vụ chạy trước đăng nhập không được hỗ trợ.');
   if (mode === '--supervise') return supervise();
   if (mode === '--stop') {
     const result = await control('stop');

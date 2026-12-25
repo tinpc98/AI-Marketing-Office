@@ -30,14 +30,16 @@ export async function importManagedPages(root, service, body) {
   const before = await service.getStatus();
   if (!before.can_import) throw conflict('Cần kết nối Facebook và cấp quyền đọc danh sách Fanpage.');
   const latest = await service.verify({ checkLinked: false });
-  if (!latest.can_import || before.user.id !== latest.user?.id) {
+  const beforeAccountIds = new Set(before.accounts.filter((account) => account.can_import).map((account) => account.account_id));
+  const latestAccountIds = new Set(latest.accounts.filter((account) => account.can_import).map((account) => account.account_id));
+  if (!latest.can_import || [...beforeAccountIds].some((id) => !latestAccountIds.has(id))) {
     throw conflict('Không xác minh được quyền Meta. Hãy kiểm tra kết nối và tải lại danh sách.');
   }
   const created = [];
   try {
     return await service.repository.updateState(state => {
-      if (state.connection?.last_verified_at !== latest.last_verified_at || state.connection?.user_id !== latest.user.id
-          || !['connected', 'missing_permissions'].includes(state.connection?.status)) {
+      if (![...beforeAccountIds].some((accountId) => state.accounts.some((account) => account.account_id === accountId
+          && ['connected', 'missing_permissions'].includes(account.status)))) {
         throw conflict('Phiên Meta đã thay đổi. Hãy tải lại danh sách.');
       }
       const profiles = localFanpages(root, state);
@@ -46,7 +48,8 @@ export async function importManagedPages(root, service, body) {
       const imported = [];
       for (const id of ids) {
         const page = state.pages.find(item => item.page_id === id);
-        if (!page || !page.page_token_encrypted || !before.pages.some(p => p.page_id === id)) {
+        if (!page || !(page.account_links ?? []).some(link => beforeAccountIds.has(link.account_id))
+            || !before.pages.some(p => p.page_id === id)) {
           throw conflict('Page ID ' + id + ' không có trong danh sách được cấp quyền.');
         }
         const result = validateAndNormalizeFanpage({

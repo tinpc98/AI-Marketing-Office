@@ -32,7 +32,8 @@ import {
   DownloadOutlined,
   SettingOutlined
 } from '@ant-design/icons';
-import { AddFanpage, ImportFacebookPages } from '../components/FanpageActions';
+import { AddFanpage } from '../components/FanpageActions';
+import { FacebookConnectionWizard as ImportFacebookPages } from '../components/FacebookConnectionWizard';
 import { api } from '../api/client';
 import type { ContentExampleItem, FanpageConfig, TopicItem } from '../types';
 

@@ -10,6 +10,7 @@
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
+    "@primno/dpapi": "2.0.1",
     "cors": "^2.8.5",
     "express": "^4.21.2",
     "multer": "^2.5.0"

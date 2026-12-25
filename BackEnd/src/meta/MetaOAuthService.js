@@ -1,13 +1,23 @@
 import crypto from 'node:crypto';
+import { isIP } from 'node:net';
 
 export const IMPORT_PERMISSIONS = ['pages_show_list', 'pages_read_engagement'];
 
 export const REQUIRED_META_PERMISSIONS = [
   ...IMPORT_PERMISSIONS,
-  'pages_read_user_content',
-  'pages_manage_posts',
-  'read_insights'
+  'pages_manage_posts'
 ];
+export function isValidMetaRedirectUri(value) {
+  try {
+    const uri = new URL(String(value ?? '').trim());
+    const hostname = uri.hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+    return uri.protocol === 'https:' && !uri.username && !uri.password && !uri.hash
+      && uri.pathname === '/api/meta/oauth/callback'
+      && hostname !== 'localhost' && !hostname.endsWith('.localhost') && isIP(hostname) === 0;
+  } catch {
+    return false;
+  }
+}
 
 function expiryFromResponse(response, fallbackMs = 60 * 60 * 1000) {
   const seconds = Number(response?.expires_in);
@@ -29,14 +39,20 @@ export class MetaOAuthService {
     };
   }
 
+  setConfiguration({ appId, appSecret, redirectUri, graphVersion } = {}) {
+    const next = {
+      appId: String(appId ?? '').trim(),
+      appSecret: String(appSecret ?? ''),
+      redirectUri: String(redirectUri ?? '').trim(),
+      graphVersion: graphVersion ?? this.config.graphVersion,
+      scopes: this.config.scopes
+    };
+    this.config = next;
+    return this.configurationStatus();
+  }
+
   configurationStatus() {
-    let redirectValid = false;
-    try {
-      const uri = new URL(this.config.redirectUri);
-      redirectValid = uri.protocol === 'https:' && !uri.username && !uri.password && !uri.hash;
-    } catch {
-      redirectValid = false;
-    }
+    const redirectValid = isValidMetaRedirectUri(this.config.redirectUri);
     const appIdConfigured = Boolean(String(this.config.appId).trim());
     const appSecretConfigured = Boolean(String(this.config.appSecret).trim());
     const encryptionConfigured = this.tokenVault?.configured === true;
@@ -66,7 +82,7 @@ export class MetaOAuthService {
     url.searchParams.set('redirect_uri', this.config.redirectUri);
     url.searchParams.set('response_type', 'code');
     url.searchParams.set('state', state);
-    url.searchParams.set('scope', (forFanpages ? IMPORT_PERMISSIONS : this.config.scopes).join(','));
+    url.searchParams.set('scope', this.config.scopes.join(','));
     if (forFanpages) url.searchParams.set('auth_type', 'rerequest');
     return url.toString();
   }

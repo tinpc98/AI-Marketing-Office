@@ -68,7 +68,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({ refreshSignal }) =
         type="info"
         showIcon
         message="AI Marketing Office V3 — Số liệu nội bộ tổng hợp từ dữ liệu hiện có"
-        description="Hỗ trợ giao việc cho Trưởng phòng (Manual Antigravity / Codex CLI khi bạn xác nhận), quản lý đa Fanpage, chống trùng lặp và bộ nhớ phản hồi. Meta integration có code nhưng chỉ gọi API khi chủ dự án cấu hình và người dùng chủ động kết nối; Publishing mặc định tắt."
+        description="Codex CLI là lựa chọn mặc định khi đã sẵn sàng và chỉ chạy sau khi bạn xác nhận. Quản lý đa Fanpage, chống trùng lặp và bộ nhớ phản hồi. Meta integration chỉ gọi API khi chủ dự án cấu hình và người dùng chủ động kết nối; xuất bản mặc định tắt."
         action={
           <Space>
             <Button size="small" type="primary" icon={<MessageOutlined />} onClick={() => navigate('/dispatch')}>

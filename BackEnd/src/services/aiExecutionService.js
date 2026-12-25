@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { ManualAntigravityProvider } from '../providers/ManualAntigravityProvider.js';
+import { ManualPromptProvider } from '../providers/ManualPromptProvider.js';
 import { CodexCLIProvider } from '../providers/CodexCLIProvider.js';
 import { ExecutionLogService } from './executionLogService.js';
 import { AgentRegistry } from '../agents/AgentRegistry.js';
@@ -14,13 +14,13 @@ export async function createAIExecutionService({ workspaceRoot, dataDir, reposit
   const logService = new ExecutionLogService(repository);
 
   const providers = new Map();
-  const manual = new ManualAntigravityProvider();
+  const manual = new ManualPromptProvider();
   providers.set(manual.id, manual);
 
   if (customProviders && customProviders.length > 0) {
     for (const p of customProviders) providers.set(p.id, p);
   } else {
-    const codex = new CodexCLIProvider();
+    const codex = new CodexCLIProvider({ settingsPath: path.join(dataDir, 'codex-provider-settings.json') });
     providers.set(codex.id, codex);
   }
 

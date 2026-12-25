@@ -47,12 +47,13 @@ import { MetaGraphClient } from './meta/MetaGraphClient.js';
 import { TokenVault } from './meta/TokenVault.js';
 import { ConnectionRepository } from './meta/ConnectionRepository.js';
 import { FacebookPageService } from './meta/FacebookPageService.js';
-import { MetaOAuthService } from './meta/MetaOAuthService.js';
+import { MetaOAuthService, isValidMetaRedirectUri } from './meta/MetaOAuthService.js';
 import { MetaConnectionService } from './meta/MetaConnectionService.js';
 import { FacebookInsightsService } from './meta/FacebookInsightsService.js';
 import { FacebookPublishingService } from './meta/FacebookPublishingService.js';
 import { LivePublishingService } from './publishing/LivePublishingService.js';
 import { SchedulerWorker } from './scheduler/SchedulerWorker.js';
+import { AIJobScheduler } from './scheduler/AIJobScheduler.js';
 
 function readPngDimensions(filePath) {
   try {
@@ -163,7 +164,12 @@ function enrichPost(post, mediaList, duplicateIssues = []) {
       ? post.edited_caption
       : post.original_caption;
   let effectiveMedia = null;
-  if (post.override_asset_id) {
+  const effectiveMediaItems = Array.isArray(post.override_asset_ids) && post.override_asset_ids.length
+    ? post.override_asset_ids.map((id) => mediaList.find((media) => media.id === id)).filter(Boolean)
+    : post.override_asset_id ? [mediaList.find((media) => media.id === post.override_asset_id)].filter(Boolean) : [];
+  if (effectiveMediaItems.length) {
+    effectiveMedia = effectiveMediaItems[0];
+  } else if (post.override_asset_id) {
     effectiveMedia = mediaList.find((m) => m.id === post.override_asset_id) ?? null;
   } else if (post.v1_visual?.asset_path) {
     effectiveMedia =
@@ -180,6 +186,7 @@ function enrichPost(post, mediaList, duplicateIssues = []) {
     effective_caption: effectiveCaption,
     effective_asset_path: post.override_asset_path ?? post.v1_visual?.asset_path ?? null,
     effective_media: effectiveMedia,
+    effective_media_items: effectiveMediaItems,
     video_script_media: scriptMedia,
     review_checklist: defaultReviewChecklist(post),
     duplicate_issues: duplicateIssues.filter((iss) => iss.uid === post.uid)
@@ -193,6 +200,8 @@ export async function createApp({
   customProviders,
   posterPngRenderer = renderSvgToPngBuffer,
   metaConfig,
+  metaCredentialVault,
+  saveMetaConfig,
   metaGraphClient,
   desktopOrigin = '',
   metaTokenVault,
@@ -212,7 +221,16 @@ export async function createApp({
   const graphClient = metaGraphClient ?? new MetaGraphClient({ version: graphVersion });
   const tokenVault = metaTokenVault ?? new TokenVault();
   const pageService = new FacebookPageService({ graphClient });
-  const oauthService = new MetaOAuthService({ graphClient, repository: connectionRepository, pageService, tokenVault, config: metaConfig });
+  const appSecret = metaCredentialVault?.hasSecret?.()
+    ? metaCredentialVault.read()
+    : metaConfig?.appSecret ?? process.env.META_APP_SECRET ?? '';
+  const oauthService = new MetaOAuthService({
+    graphClient,
+    repository: connectionRepository,
+    pageService,
+    tokenVault,
+    config: { ...metaConfig, appSecret }
+  });
   const connectionService = new MetaConnectionService({ repository: connectionRepository, tokenVault, graphClient, pageService, oauthService });
   const insightsService = new FacebookInsightsService({ graphClient });
   const facebookPublishingService = new FacebookPublishingService({ graphClient });
@@ -245,6 +263,8 @@ export async function createApp({
     repository,
     customProviders
   });
+  const aiJobScheduler = new AIJobScheduler({ repository, queue: aiExec.queue });
+  aiJobScheduler.start();
   await schedulerWorker.start();
 
   const app = express();
@@ -338,6 +358,13 @@ export async function createApp({
     contentCategories: readContentCategories(resolvedRoot),
     providers: new Set(aiExec.providers.keys())
   });
+  const defaultProviderId = async () => {
+    const codex = aiExec.providers.get('codex_cli');
+    try {
+      if (codex && (await codex.checkHealth()).ready) return 'codex_cli';
+    } catch { /* Keep the manual prompt route available if Codex health cannot be checked. */ }
+    return 'manual_antigravity';
+  };
 
   app.get(
     '/api/health',
@@ -566,7 +593,7 @@ export async function createApp({
         const index = state.posts.findIndex((post) => post.uid === postUid);
         if (index < 0) throw Object.assign(new Error('Bài viết đã bị xóa trước khi lưu poster.'), { statusCode: 409 });
         const previous = state.posts[index];
-        const post = { ...previous, override_asset_id: media.id, override_asset_path: media.relative_path, version: (previous.version ?? 1) + 1 };
+        const post = { ...previous, override_asset_id: media.id, override_asset_ids: [media.id], override_asset_path: media.relative_path, version: (previous.version ?? 1) + 1 };
         const contentHash = computeEffectiveContentHash(post, {
           workspaceRoot: resolvedRoot,
           dataDir: resolvedDataDir,
@@ -605,6 +632,95 @@ export async function createApp({
     asyncHandler(async (_req, res) => {
       const providers = await aiExec.getProvidersHealth();
       res.json({ providers });
+    })
+  );
+
+  app.get(
+    '/api/providers/codex/account-status',
+    asyncHandler(async (_req, res) => {
+      const codex = aiExec.providers.get('codex_cli');
+      if (!codex || typeof codex.getAccountStatus !== 'function') {
+        return res.status(404).json({ error: 'Codex app-server không khả dụng.' });
+      }
+      const status = await codex.getAccountStatus();
+      return res.json(status);
+    })
+  );
+
+  app.get(
+    '/api/providers/codex/login',
+    asyncHandler(async (_req, res) => {
+      const codex = aiExec.providers.get('codex_cli');
+      if (!codex || typeof codex.getLoginState !== 'function') {
+        return res.status(404).json({ error: 'Codex App Server không khả dụng.' });
+      }
+      return res.json({ login: codex.getLoginState() });
+    })
+  );
+
+  app.post(
+    '/api/providers/codex/login',
+    asyncHandler(async (_req, res) => {
+      const codex = aiExec.providers.get('codex_cli');
+      if (!codex || typeof codex.startChatGPTLogin !== 'function') {
+        return res.status(404).json({ error: 'Codex App Server không khả dụng.' });
+      }
+      try {
+        const login = await codex.startChatGPTLogin();
+        return res.json({ login });
+      } catch (error) {
+        if (error.message === 'CODEX_NOT_INSTALLED') return res.status(503).json({ error: 'Chưa tìm thấy Codex CLI.' });
+        if (error.message === 'CHATGPT_LOGIN_URL_INVALID') return res.status(502).json({ error: 'Codex không trả URL đăng nhập ChatGPT hợp lệ.' });
+        return res.status(503).json({ error: 'Không thể bắt đầu đăng nhập ChatGPT qua Codex App Server.' });
+      }
+    })
+  );
+
+  app.post(
+    '/api/providers/codex/login/cancel',
+    asyncHandler(async (req, res) => {
+      const codex = aiExec.providers.get('codex_cli');
+      const loginId = typeof req.body?.login_id === 'string' ? req.body.login_id : '';
+      if (!codex || typeof codex.cancelChatGPTLogin !== 'function') {
+        return res.status(404).json({ error: 'Codex App Server không khả dụng.' });
+      }
+      if (!loginId) return res.status(400).json({ error: 'Thiếu mã đăng nhập đang chờ.' });
+      try {
+        return res.json({ login: await codex.cancelChatGPTLogin(loginId) });
+      } catch {
+        return res.status(409).json({ error: 'Không còn phiên đăng nhập ChatGPT đang chờ để hủy.' });
+      }
+    })
+  );
+
+  app.post(
+    '/api/providers/codex/logout',
+    asyncHandler(async (_req, res) => {
+      const codex = aiExec.providers.get('codex_cli');
+      if (!codex || typeof codex.logoutChatGPT !== 'function') {
+        return res.status(404).json({ error: 'Codex App Server không khả dụng.' });
+      }
+      try {
+        return res.json(await codex.logoutChatGPT());
+      } catch {
+        return res.status(503).json({ error: 'Codex App Server chưa đăng xuất được tài khoản.' });
+      }
+    })
+  );
+
+  app.put(
+    '/api/providers/codex/default-model',
+    asyncHandler(async (req, res) => {
+      const codex = aiExec.providers.get('codex_cli');
+      if (!codex || typeof codex.setDefaultModel !== 'function') {
+        return res.status(404).json({ error: 'Codex Provider không khả dụng.' });
+      }
+      try {
+        return res.json(await codex.setDefaultModel(req.body?.model));
+      } catch (error) {
+        if (error.message === 'MODEL_NOT_AVAILABLE') return res.status(400).json({ error: 'Model không có trong catalog khả dụng của tài khoản hiện tại.' });
+        return res.status(400).json({ error: 'Không thể lưu model mặc định.' });
+      }
     })
   );
 
@@ -657,7 +773,7 @@ export async function createApp({
         date_from: date_from || defaultDate,
         date_to: date_to || date_from || defaultDate,
         formats,
-        provider_id: provider_id || 'manual_antigravity'
+        provider_id: provider_id || await defaultProviderId()
       };
       const errors = validateMarketingTask(taskInput, taskValidationContext());
       if (errors.length > 0) return res.status(400).json({ error: errors.join('; '), errors });
@@ -686,6 +802,16 @@ export async function createApp({
     })
   );
 
+  app.post('/api/jobs/:id/schedule', asyncHandler(async (req, res) => {
+    const job = await aiExec.queue.schedule(req.params.id, req.body?.scheduled_for);
+    res.json({ job });
+  }));
+
+  app.get('/api/ai-scheduler/status', asyncHandler(async (_req, res) => {
+    const state = await repository.getState();
+    res.json({ ...aiJobScheduler.getStatus(), scheduled_jobs: (state.jobs ?? []).filter((job) => job.status === 'scheduled').length });
+  }));
+
   app.post(
     '/api/jobs/:id/cancel',
     asyncHandler(async (req, res) => {
@@ -693,6 +819,16 @@ export async function createApp({
       res.json({ job });
     })
   );
+
+  app.post('/api/jobs/:id/pause', asyncHandler(async (req, res) => {
+    const job = await aiExec.queue.pause(req.params.id);
+    res.json({ job });
+  }));
+
+  app.post('/api/jobs/:id/resume', asyncHandler(async (req, res) => {
+    const job = await aiExec.queue.resume(req.params.id);
+    res.json({ job });
+  }));
 
   app.post(
     '/api/jobs/:id/retry',
@@ -774,7 +910,7 @@ export async function createApp({
         date_from: date_from || defaultDate,
         date_to: date_to || date_from || defaultDate,
         formats,
-        provider_id: provider_id || 'manual_antigravity'
+        provider_id: provider_id || await defaultProviderId()
       };
       const errors = validateMarketingTask(taskInput, taskValidationContext());
       if (errors.length > 0) return res.status(400).json({ error: errors.join('; '), errors });
@@ -837,6 +973,7 @@ export async function createApp({
       } = req.body ?? {};
 
       const taskContext = taskValidationContext();
+      const selectedProviderId = provider_id || await defaultProviderId();
       const campaignInput = {
         title,
         page_ids,
@@ -845,7 +982,7 @@ export async function createApp({
         date_from: date_from || nowVietnamIso().slice(0, 10),
         content_mix,
         content_category_codes,
-        provider_id: provider_id || 'manual_antigravity',
+        provider_id: selectedProviderId,
         max_posts_per_batch
       };
       const errors = validateCampaign(campaignInput, taskContext);
@@ -866,7 +1003,7 @@ export async function createApp({
         content_category_codes,
         visual_requirement,
         video_requirement,
-        provider_id: provider_id || 'manual_antigravity',
+        provider_id: selectedProviderId,
         max_posts_per_batch: max_posts_per_batch ?? 3,
         topics_by_page: topicsByPage
       });
@@ -1215,7 +1352,7 @@ export async function createApp({
         date_from: date_from || defaultDate,
         date_to: date_to || date_from || defaultDate,
         formats,
-        provider_id: provider_id || 'manual_antigravity'
+        provider_id: provider_id || await defaultProviderId()
       };
       const errors = validateMarketingTask(taskInput, taskValidationContext());
 
@@ -1420,6 +1557,7 @@ export async function createApp({
         if (override_asset_id === null || override_asset_id === '') {
           if (post.override_asset_id !== null) {
             post.override_asset_id = null;
+            post.override_asset_ids = [];
             post.override_asset_path = null;
             contentChanged = true;
           }
@@ -1428,6 +1566,7 @@ export async function createApp({
           if (!mediaItem) return res.status(404).json({ error: 'Không tìm thấy media để gắn vào bài viết' });
           if (post.override_asset_id !== mediaItem.id) {
             post.override_asset_id = mediaItem.id;
+            post.override_asset_ids = [mediaItem.id];
             post.override_asset_path = mediaItem.relative_path;
             contentChanged = true;
           }
@@ -2144,8 +2283,57 @@ export async function createApp({
     res.json(await connectionService.getStatus());
   }));
 
-  app.post('/api/meta/verify', asyncHandler(async (_req, res) => {
-    res.json(await connectionService.verify());
+  app.put('/api/meta/config', asyncHandler(async (req, res) => {
+    if (typeof saveMetaConfig !== 'function' || !metaCredentialVault?.configured) {
+      return res.status(503).json({ error: 'Lưu App Secret bằng DPAPI chỉ khả dụng trên bản Windows đã cài đầy đủ.' });
+    }
+    const rawAppId = req.body?.app_id;
+    const rawRedirectUri = req.body?.redirect_uri;
+    if (rawAppId !== undefined && typeof rawAppId !== 'string') {
+      return res.status(400).json({ error: 'Meta App ID cần là chuỗi văn bản.' });
+    }
+    if (rawRedirectUri !== undefined && typeof rawRedirectUri !== 'string') {
+      return res.status(400).json({ error: 'Redirect URI cần là chuỗi văn bản.' });
+    }
+    const appId = rawAppId === undefined ? undefined : rawAppId.trim();
+    const redirectUri = rawRedirectUri === undefined ? undefined : rawRedirectUri.trim();
+    const secret = req.body?.app_secret;
+    if ((appId?.length ?? 0) > 128 || (redirectUri?.length ?? 0) > 2048
+        || (secret !== undefined && typeof secret !== 'string') || (typeof secret === 'string' && secret.length > 4096)) {
+      return res.status(400).json({ error: 'Thông tin cấu hình Meta không hợp lệ.' });
+    }
+    if (redirectUri && !isValidMetaRedirectUri(redirectUri)) {
+      return res.status(400).json({ error: 'Callback cần là HTTPS hostname không phải localhost và có đúng đường dẫn /api/meta/oauth/callback.' });
+    }
+    const clearSecret = req.body?.clear_app_secret === true;
+    if (clearSecret && typeof secret === 'string' && secret.trim()) {
+      return res.status(400).json({ error: 'Không thể nhập App Secret và xóa App Secret cùng lúc.' });
+    }
+    const saved = saveMetaConfig({ appId, redirectUri, appSecret: secret, clearSecret });
+    const currentSecret = saved.appSecretConfigured ? metaCredentialVault.read() : '';
+    const configuration = oauthService.setConfiguration({ appId: saved.appId, redirectUri: saved.redirectUri, appSecret: currentSecret });
+    return res.json({
+      app_id_configured: configuration.app_id_configured,
+      app_secret_configured: configuration.app_secret_configured,
+      redirect_uri_configured: configuration.redirect_uri_configured,
+      token_encryption_configured: configuration.token_encryption_configured,
+      graph_api_version: configuration.graph_api_version,
+      import_permissions: configuration.import_permissions,
+      required_permissions: configuration.required_permissions,
+      configured: configuration.configured,
+      status: configuration.status,
+      reason: configuration.reason
+    });
+  }));
+
+  app.post('/api/meta/verify', asyncHandler(async (req, res) => {
+    res.json(await connectionService.verify({ accountId: req.body?.account_id }));
+  }));
+
+  app.post('/api/meta/test-token', asyncHandler(async (req, res) => {
+    if (req.body?.confirm !== true) return res.status(400).json({ error: 'Xác nhận chế độ token kiểm thử trước khi lưu.' });
+    if (typeof req.body?.page_access_token !== 'string') return res.status(400).json({ error: 'Cần nhập Page Access Token do Meta cấp.' });
+    res.json(await connectionService.addPageAccessToken(req.body.page_access_token));
   }));
 
   app.post('/api/meta/pages/import', asyncHandler(async (req, res) => {
@@ -2159,7 +2347,7 @@ export async function createApp({
   }));
 
   app.get('/api/meta/oauth/callback', asyncHandler(async (req, res) => {
-    const destination = desktopOrigin + (String(req.query.state).startsWith('pages.') ? '/fanpages' : '/settings');
+    const destination = desktopOrigin + (String(req.query.state).startsWith('pages.') ? '/fanpages' : '/facebook');
     try {
       const result = await oauthService.handleCallback({ code: req.query.code, state: req.query.state, error: req.query.error });
       return res.redirect(303, destination + '?meta=' + encodeURIComponent(result.status));
@@ -2183,12 +2371,162 @@ export async function createApp({
   }));
 
   app.post('/api/meta/pages/:pageId/sync', asyncHandler(async (req, res) => {
-    const details = await connectionService.getPageDetails(String(req.params.pageId));
+    const details = await connectionService.getPageDetails(String(req.params.pageId), req.body?.account_id);
     res.json({ page: details, synced: true, note: 'Thông tin Meta được trả về để đối chiếu; hồ sơ thương hiệu local không bị ghi đè tự động.' });
   }));
 
-  app.post('/api/meta/disconnect', asyncHandler(async (_req, res) => {
-    res.json(await connectionService.disconnect({ revokeRemote: true }));
+  app.post('/api/meta/pages/:pageId/pause', asyncHandler(async (req, res) => {
+    if (typeof req.body?.paused !== 'boolean') return res.status(400).json({ error: 'paused phải là boolean.' });
+    res.json(await connectionService.setPagePaused(String(req.params.pageId), req.body.paused));
+  }));
+
+  app.post('/api/meta/disconnect', asyncHandler(async (req, res) => {
+    res.json(await connectionService.disconnect({ accountId: req.body?.account_id, revokeRemote: true }));
+  }));
+
+  app.post('/api/facebook/composer', asyncHandler(async (req, res) => {
+    const requestId = String(req.body?.request_id ?? '').trim();
+    const pageIds = req.body?.page_ids;
+    const caption = String(req.body?.caption ?? '').trim();
+    const captionsByPage = req.body?.captions_by_page && typeof req.body.captions_by_page === 'object'
+      ? req.body.captions_by_page : {};
+    const assetIds = req.body?.asset_ids ?? [];
+    const action = req.body?.action ?? 'draft';
+    const scheduledAt = req.body?.scheduled_at ?? null;
+    const linkUrl = String(req.body?.link_url ?? '').trim();
+    if (!/^[A-Za-z0-9._:-]{8,128}$/.test(requestId)) return res.status(400).json({ error: 'request_id không hợp lệ.' });
+    if (!Array.isArray(pageIds) || pageIds.length < 1 || pageIds.length > 50
+        || pageIds.some((id) => typeof id !== 'string' || !id.trim()) || new Set(pageIds).size !== pageIds.length) {
+      return res.status(400).json({ error: 'Chọn từ 1 đến 50 Fanpage không trùng.' });
+    }
+    if (!['draft', 'publish_now', 'schedule'].includes(action)) return res.status(400).json({ error: 'Thao tác composer không hợp lệ.' });
+    if (caption.length > 10000 || Object.values(captionsByPage).some((value) => typeof value !== 'string' || value.length > 10000)) {
+      return res.status(400).json({ error: 'Caption không được vượt quá 10.000 ký tự.' });
+    }
+    if (!Array.isArray(assetIds) || assetIds.length > 10 || assetIds.some((id) => typeof id !== 'string') || new Set(assetIds).size !== assetIds.length) {
+      return res.status(400).json({ error: 'Chọn tối đa 10 ảnh khác nhau trong Kho Media.' });
+    }
+    if (action !== 'draft' && req.body?.confirm !== true) return res.status(400).json({ error: 'Cần xác nhận rõ thao tác đăng hoặc lên lịch.' });
+    if (action === 'schedule' && !isValidVietnamDateTime(scheduledAt)) {
+      return res.status(400).json({ error: 'Lịch cần là thời gian ISO hợp lệ theo Asia/Ho_Chi_Minh (+07:00).' });
+    }
+    if (action === 'schedule' && Date.parse(scheduledAt) <= Date.now()) return res.status(400).json({ error: 'Chọn thời gian đăng trong tương lai; bài quá hạn cần được đối soát riêng.' });
+    if (linkUrl) {
+      try { if (!['http:', 'https:'].includes(new URL(linkUrl).protocol)) throw new Error(); }
+      catch { return res.status(400).json({ error: 'Liên kết cần dùng HTTP hoặc HTTPS.' }); }
+    }
+    const existingState = await repository.getState();
+    const existing = existingState.posts.filter((post) => post.composer_request_id === requestId);
+    if (existing.length) return res.json({ request_id: requestId, action, results: existing.map((post) => ({ page_id: post.page_id, uid: post.uid, status: post.publication?.status ?? post.v2_status, post: enrichPost(post, existingState.media) })), idempotent_replay: true });
+
+    const media = existingState.media.filter((item) => assetIds.includes(item.id));
+    if (media.length !== assetIds.length) return res.status(400).json({ error: 'Có ảnh đã bị gỡ khỏi Kho Media. Tải lại danh sách rồi thử lại.' });
+    const imageExtensions = new Set(['png', 'jpg', 'jpeg', 'gif', 'bmp', 'tif', 'tiff']);
+    if (media.some((item) => !imageExtensions.has(String(item.format_type).toLowerCase()))) {
+      return res.status(400).json({ error: 'Meta chỉ hỗ trợ ảnh trong composer này; bỏ video hoặc tài liệu khỏi lựa chọn.' });
+    }
+    const localPages = new Map(readAllFanpageFiles(resolvedRoot).map(({ data }) => [data.id, fanpageView(data)]));
+    const topics = readTopics(resolvedRoot);
+    const runId = `manual-${crypto.randomUUID()}`;
+    const results = [];
+    const prepared = [];
+    const contentNow = nowVietnamIso();
+    for (const profileId of pageIds) {
+      const localPage = localPages.get(profileId);
+      const pageCaption = String(captionsByPage[profileId] ?? caption).trim();
+      if (!localPage || localPage.status !== 'active') {
+        results.push({ page_id: profileId, status: 'blocked', error: 'Hồ sơ Fanpage local không tồn tại hoặc chưa active.' });
+        continue;
+      }
+      if (!pageCaption && !linkUrl) {
+        results.push({ page_id: profileId, status: 'blocked', error: 'Mỗi Page cần caption hoặc liên kết.' });
+        continue;
+      }
+      const topic = localPage.topics?.[0]?.code ?? 'football';
+      const topicLabel = topics.find((item) => item.code === topic)?.label ?? topic;
+      const uid = `${runId}::${profileId}-${crypto.randomUUID()}`;
+      const postId = `manual-${crypto.randomUUID()}`;
+      const checklist = {
+        category: 'evergreen', conflict_detected: false, verified_content_matches_source: true,
+        notes: 'Bài do người dùng soạn trong Trung tâm Facebook.',
+        items: { brand_tone: true, formatting_and_footer: true, asset_rights: true }
+      };
+      const post = {
+        uid, post_id: postId, run_id: runId, task_id: null, composer_request_id: requestId,
+        page_id: profileId, page_name: localPage.name, topic, topic_label: topicLabel,
+        content_type: 'evergreen', v1_status: 'ready_for_review',
+        v2_status: action === 'draft' ? 'draft' : 'approved', blocked_reason: null,
+        original_proposed_at: contentNow, scheduled_at: action === 'schedule' ? scheduledAt : null,
+        original_caption: pageCaption, edited_caption: null, source_ids: [], sources: [],
+        link_url: linkUrl || null,
+        v1_visual: { kind: 'none', description: 'Nội dung do người dùng soạn trong Trung tâm Facebook.', asset_path: null },
+        override_asset_id: assetIds[0] ?? null, override_asset_ids: [...assetIds],
+        override_asset_path: media[0]?.relative_path ?? null,
+        approved_at: action === 'draft' ? null : contentNow,
+        approved_hash: null, requires_rereview: false, version: 1,
+        review_checklist: checklist,
+        publication: { status: action === 'schedule' ? 'scheduled' : 'not_scheduled', ...(action === 'schedule' ? { scheduled_at: scheduledAt } : {}) },
+        history: [{ at: contentNow, action: action === 'draft' ? 'manual_draft_created' : 'manual_post_approved', status: action === 'draft' ? 'draft' : 'approved', note: action === 'draft' ? 'Người dùng lưu nháp trong Trung tâm Facebook.' : 'Người dùng xem trước và xác nhận nội dung để đăng/lên lịch.' }]
+      };
+      if (action !== 'draft') {
+        const validation = validateSingleEffectivePost({ workspaceRoot: resolvedRoot, post, runRecord: { run_id: runId, sources: [] }, dataDir: resolvedDataDir, mediaList: existingState.media });
+        const checklistIssues = getReviewChecklistIssues(post, existingState.media);
+        if (!validation.ok || checklistIssues.length) {
+          results.push({ page_id: profileId, status: 'blocked', error: [...validation.errors, ...checklistIssues].join(' ') });
+          continue;
+        }
+        post.approved_hash = computeEffectiveContentHash(post, { workspaceRoot: resolvedRoot, dataDir: resolvedDataDir, mediaList: existingState.media });
+      }
+      const linked = await connectionService.getLinkedPageToken(profileId);
+      if (action !== 'draft' && (!linked || !pageService.hasCreateContentTask(linked.page) || linked.page.paused_for_publishing)) {
+        results.push({ page_id: profileId, status: 'blocked', error: !linked ? 'Page chưa có kết nối Meta đủ quyền đăng.' : linked.page.paused_for_publishing ? 'Page đang tạm dừng xuất bản.' : 'Meta Page thiếu quyền CREATE_CONTENT/MANAGE.' });
+        continue;
+      }
+      prepared.push(post);
+    }
+
+    if (prepared.length) {
+      await repository.updateState((state) => {
+        if (state.posts.some((post) => post.composer_request_id === requestId)) return;
+        const accepted = [];
+        for (const post of prepared) {
+          if (post.scheduled_at) {
+            const conflict = [...state.posts, ...accepted].find((other) => other.page_id === post.page_id
+              && other.scheduled_at && !['cancelled', 'published'].includes(other.publication?.status)
+              && Math.abs(Date.parse(other.scheduled_at) - Date.parse(post.scheduled_at)) < 60 * 60 * 1000);
+            if (conflict) {
+              results.push({ page_id: post.page_id, status: 'blocked', error: `Lịch trùng khung 60 phút với bài ${conflict.post_id ?? conflict.uid}.` });
+              continue;
+            }
+          }
+          accepted.push(post);
+        }
+        state.posts.push(...accepted);
+        if (accepted.length) state.runs.push({ run_id: runId, created_at: contentNow, synced_at: contentNow, posts_count: accepted.length, sources: [], manual: true });
+      });
+    }
+    const savedState = await repository.getState();
+    const created = savedState.posts.filter((post) => post.composer_request_id === requestId);
+    if (action === 'publish_now') {
+      for (const post of created) {
+        try {
+          const published = await livePublishingService.publishNow(post.uid, { confirmed: true });
+          results.push({ page_id: post.page_id, uid: post.uid, status: published.publication?.status ?? 'unknown', post: enrichPost(published, savedState.media) });
+        } catch (error) {
+          results.push({ page_id: post.page_id, uid: post.uid, status: 'blocked', error: error.message, post: enrichPost(savedState.posts.find((item) => item.uid === post.uid) ?? post, savedState.media) });
+        }
+      }
+    } else {
+      results.push(...created.map((post) => ({ page_id: post.page_id, uid: post.uid, status: action === 'schedule' ? 'scheduled' : 'draft', post: enrichPost(post, savedState.media) })));
+    }
+    const publicationStatus = await connectionService.getStatus();
+    return res.status(201).json({
+      request_id: requestId,
+      action,
+      live_publishing_enabled: livePublishingService.enabled && publicationStatus.status === 'connected',
+      scheduler_enabled: schedulerWorker.enabled && livePublishingService.enabled,
+      results
+    });
   }));
 
   app.get('/api/meta/insights/:profileId', asyncHandler(async (req, res) => {
@@ -2313,7 +2651,7 @@ export async function createApp({
             ? 'Chưa cấu hình Meta App. Token không được lưu trong v2-db.json; đăng bài và scheduler mặc định tắt.'
             : `Trạng thái Meta: ${metaIntegration.status}. Live publishing=${livePublishingService.enabled ? 'enabled' : 'disabled'}, scheduler=${schedulerWorker.enabled ? 'enabled' : 'disabled'}; mỗi bài vẫn cần phê duyệt hiện hành và xác nhận tường minh khi đăng ngay.`
         },
-        ai_api_mode: 'Provider Adapter (Manual Antigravity + Codex CLI theo tài khoản ChatGPT, không dùng API trả phí)',
+        ai_api_mode: 'Codex CLI theo tài khoản ChatGPT hoặc Prompt thủ công; không dùng API trả phí',
         providers,
         sync_logs: state.sync_logs ?? []
       });
@@ -2325,5 +2663,5 @@ export async function createApp({
     res.status(statusCode).json({ error: err.message || 'Lỗi xử lý máy chủ' });
   });
 
-  return { app, repository, aiExec, schedulerWorker, livePublishingService, connectionService };
+  return { app, repository, aiExec, aiJobScheduler, schedulerWorker, livePublishingService, connectionService };
 }

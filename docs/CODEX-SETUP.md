@@ -1,54 +1,30 @@
-# Thiết lập Codex CLI
+# Kết nối ChatGPT qua Codex trên Windows
 
-## Bản desktop
+AI Marketing Office dùng Codex CLI chính thức dưới tài khoản Windows hiện tại. CLI và phiên ChatGPT vẫn nằm trong hồ sơ Windows của người dùng, không được nhúng vào bộ cài.
 
-Cài CLI theo [hướng dẫn Codex](https://developers.openai.com/codex/cli/) nếu muốn dùng. Người dùng tự đăng nhập bằng ChatGPT theo [hướng dẫn xác thực](https://developers.openai.com/codex/auth/). Ứng dụng không quản lý phiên tài khoản. Node đóng gói chỉ dùng cho ứng dụng. Nếu chọn cách cài qua npm, cần npm riêng. Không phụ thuộc vào đường dẫn extension trong IDE.
+## Kết nối trong giao diện
 
-CLI cần có trong PATH của dịch vụ, chẳng hạn `~/.local/bin` của tài khoản Ubuntu. Windows hỗ trợ cả bản npm tại `%APPDATA%\npm`. Sau khi sửa PATH có thể cần đăng nhập lại phiên hệ điều hành. Mở **Quản lý dịch vụ → Làm mới**. Bản desktop kiểm tra phiên bản, phương thức đăng nhập và cờ cần thiết của [codex exec](https://developers.openai.com/codex/noninteractive/) qua `--help`. Khi không tương thích, chọn Manual Antigravity. Kiểm tra này chưa chứng minh thực thi một job hoàn chỉnh.
+1. Mở **Quản lý dịch vụ**.
+2. Bấm **Đăng nhập với ChatGPT**. App Server chính thức của Codex trả URL xác thực OpenAI; ứng dụng mở URL đó bằng trình duyệt mặc định.
+3. Hoàn tất đăng nhập trên trang OpenAI. Ứng dụng nhận sự kiện đăng nhập hoàn thành và làm mới trạng thái.
+4. Bấm **Kiểm tra model và hạn mức**, chọn model khả dụng rồi bấm **Lưu model**.
 
-## Trạng thái kiểm tra trước khi đóng gói
+Đổi tài khoản sẽ yêu cầu xác nhận vì `account/logout` có thể ảnh hưởng những công cụ khác dùng cùng hồ sơ Codex. Đăng xuất và hủy đăng nhập gọi phương thức chính thức của App Server. Ứng dụng không đọc cookie, session trình duyệt hoặc mật khẩu.
 
-Ngày 2026-12-23, `codex --version` trả về `codex-cli 0.179.0`; `codex login status` và backend health probe xác nhận đăng nhập ChatGPT. Một lần chạy thật đã được người dùng xác nhận qua job `JOB-20261223-001-882303f0` (task `MKT-20261223-001-882303f0`, run `run-20261223-001-882303f0`). Lệnh `codex exec` khởi chạy nhưng thoát mã 1 trước khi tạo thư mục run. CLI ghi `Access is denied` khi khởi tạo app-server và tạo alias tạm dưới `%CODEX_HOME%\tmp\arg0-windows`. Job được ghi nhận `failed` với `CODEX_EXIT_NONZERO`; không có nội dung được tạo hoặc đồng bộ. Không chạy lại vì phê duyệt chỉ cho phép đúng một lần.
+## Yêu cầu cài đặt
 
-Codex CLI hỗ trợ đăng nhập ChatGPT và API key; provider của dự án chỉ cho phép phương thức ChatGPT và chặn API key/không xác định. Tham khảo [Codex CLI docs](https://developers.openai.com/codex/cli/) và [official repository](https://github.com/openai/codex).
+Cài Codex CLI chính thức nếu mục Quản lý dịch vụ báo chưa tìm thấy CLI. Có thể cài qua hướng dẫn [Codex CLI](https://developers.openai.com/codex/cli); sau khi cài, đóng và mở lại ứng dụng để Backend đọc PATH mới. Cần dùng cùng tài khoản Windows mà ứng dụng desktop đang chạy.
 
-## Kiểm tra thủ công
+CLI dùng trong lần rà soát: package npm chính thức `%APPDATA%\npm\node_modules\@openai\codex\bin\codex.js`, phiên bản `codex-cli 0.172.0`. PATH của IDE cũng có `0.179.0`; app ưu tiên package npm trong hồ sơ Windows. Schema của CLI 0.172.0 xác nhận các phương thức App Server `account/login/start`, `account/login/completed`, `account/login/cancel`, `account/updated`, `account/logout`, `model/list` và `account/rateLimits/read`.
 
-PowerShell trên Windows:
+## Hạn mức và model
 
-```powershell
-codex --version
-$env:CODEX_HOME = Join-Path $env:USERPROFILE '.codex'
-codex login status
-Remove-Item Env:CODEX_HOME
-```
+Codex CLI dùng quyền ChatGPT của tài khoản hiện tại, không phải OpenAI API key. Mức sử dụng phụ thuộc gói/tài khoản và giới hạn hiện hành. Nếu app-server không trả dữ liệu hạn mức, giao diện nêu rõ và dẫn tới Usage trong ChatGPT; nó không chuyển sang API trả phí.
 
-Bash/Zsh trên Linux:
+Model mặc định được lưu cục bộ trong `data/codex-provider-settings.json`; tệp chỉ lưu model slug và thời điểm cập nhật, không lưu token hoặc thông tin đăng nhập. Danh mục model có thể thay đổi theo tài khoản và thời điểm.
 
-```bash
-export CODEX_HOME="${CODEX_HOME:-$HOME/.codex}"
-codex --version
-codex login status
-```
+## Nhiệm vụ và quota
 
-Không gửi file hoặc nội dung thư mục `.codex` cho người khác. Không đưa token hay session data vào Git, output, log hoặc prompt.
+Job chạy qua Codex chỉ bắt đầu khi người dùng xác nhận chạy ngay hoặc đặt lịch một lần. Bảy vai trò được gọi tuần tự, qua các bước provider riêng; mỗi vai trò nhận tệp đầu vào trước đó và phải tạo đầu ra của chính nó. Vai trò bỏ qua, lỗi và revision request được ghi tách biệt. Poster PNG dùng Poster Template Studio cục bộ; đây không phải image generation.
 
-## Provider trong ứng dụng
-
-Provider dò binary native `codex.exe` qua PATH trên Windows và `codex` qua PATH trên Linux; không gọi shim `.cmd` hoặc hardcode đường dẫn workspace. Tiến trình con nhận whitelist biến môi trường, dùng `--sandbox workspace-write`, workspace job riêng, timeout 20 phút và dừng process tree khi timeout/hủy. `GET /api/providers` chỉ kiểm tra provider. Tạo task không chạy AI; người dùng phải chủ động xác nhận job. Giới hạn quota phụ thuộc tài khoản ChatGPT hiện tại.
-
-Lần chạy thật nêu trên cho thấy health probe thành công chưa đảm bảo CLI con có thể khởi động trong sandbox của môi trường phát triển Windows. Job được ghi lỗi tổng quát vì provider chưa phân loại lỗi quyền ở thời điểm đó; provider hiện ánh xạ lỗi tương tự thành `CODEX_ACCESS_DENIED` và hướng dẫn kiểm tra `CODEX_HOME` cùng `TEMP/TMP`. Việc này giúp chẩn đoán rõ hơn nhưng không sửa quyền trong môi trường phát triển. Không chuyển session/auth directory giữa các user hoặc commit vào Git.
-
-## Windows và Linux
-
-Provider dò `codex.exe` qua PATH trên Windows và binary `codex` qua PATH trên Linux; không gọi shim `.cmd` hoặc hardcode đường dẫn workspace. Trên Linux, provider giữ `HOME` và `CODEX_HOME` trong whitelist môi trường, đồng thời suy ra `HOME/.codex` khi thư mục đó tồn tại. systemd unit đặt PATH rõ ràng để tìm binary được cài toàn máy. Hướng dẫn service và account Ubuntu ở [DEPLOYMENT-UBUNTU.md](DEPLOYMENT-UBUNTU.md).
-
-Thủ công trên Ubuntu:
-
-```bash
-codex --version
-export CODEX_HOME="$HOME/.codex"
-codex login status
-```
-
-Không chuyển session/auth directory giữa các user hoặc commit vào Git.
+Scheduler AI chạy trong Backend đang hoạt động theo giờ `Asia/Ho_Chi_Minh`. Nếu máy/Backend tắt khi đến lịch, không có bảo đảm chạy 24/7. Job bị gián đoạn khi khởi động lại không tự chạy lại để tránh trùng; người dùng phải xác nhận chạy lại.

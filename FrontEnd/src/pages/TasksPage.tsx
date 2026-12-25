@@ -488,7 +488,7 @@ export const TasksPage: React.FC<TasksPageProps> = ({ refreshSignal, onDataChang
       <Modal
         width={760}
         open={Boolean(promptTask)}
-        title={`Prompt Antigravity — ${promptTask?.task_id}`}
+        title={`Prompt thực thi — ${promptTask?.task_id}`}
         onCancel={() => setPromptTask(null)}
         footer={[
           <Button key="close" onClick={() => setPromptTask(null)}>
@@ -503,7 +503,7 @@ export const TasksPage: React.FC<TasksPageProps> = ({ refreshSignal, onDataChang
       >
         {promptTask && (
           <div className="space-y-3">
-            <Alert type="success" message="Bước tiếp theo: Dán Prompt vào Antigravity hoặc xác nhận chạy qua Hàng đợi AI." />
+            <Alert type="success" message="Bước tiếp theo: chọn Prompt thủ công hoặc xác nhận chạy qua Hàng đợi AI." />
             <Input.TextArea rows={14} readOnly value={promptTask.prompt_text} className="font-mono text-xs" />
           </div>
         )}

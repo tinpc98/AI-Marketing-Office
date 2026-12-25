@@ -1,6 +1,5 @@
-# Hướng dẫn cài đặt và vận hành
+# Hướng dẫn triển khai desktop
 
-- Phát triển cục bộ trên Windows: xem [README.md](../README.md) và dùng Node.js/npm.
-- Triển khai Ubuntu Server 24.04 LTS: xem [DEPLOYMENT-UBUNTU.md](DEPLOYMENT-UBUNTU.md).
+AI Marketing Office 3.0.3 được triển khai cục bộ trên Windows 10/11 x64 bằng bộ cài per-user. Xem [hướng dẫn cài Windows](INSTALL-WINDOWS.md) và [báo cáo kiểm thử](TEST-REPORT.md).
 
-Backend mặc định chỉ bind `127.0.0.1`. Cấu hình Nginx, HTTPS, systemd, backup và preflight scheduler trong tài liệu Ubuntu là mẫu chưa được cài lên máy chủ. Không mở dịch vụ ra Internet hoặc bật xuất bản Facebook nếu chủ dự án chưa yêu cầu.
+Backend mặc định chỉ bind `127.0.0.1:39831`. EXE này không mở listener công khai, không triển khai backend ra Internet và không bật Facebook publishing/Scheduler. Nginx/HTTPS, systemd và Ubuntu trong `deploy/` hoặc `DEPLOYMENT-UBUNTU.md` là tài liệu/cấu hình lịch sử từ bản Linux cũ, không được kiểm thử hoặc phát hành trong 3.0.3.

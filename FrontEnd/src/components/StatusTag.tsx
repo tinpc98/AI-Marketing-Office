@@ -33,7 +33,10 @@ export const StaffStatusTag: React.FC<{ code: string; label: string }> = ({ code
 const JOB_STATUS_MAP: Record<JobStatus, { color: string; label: string }> = {
   pending: { color: 'default', label: 'Chờ xác nhận' },
   queued: { color: 'cyan', label: 'Đang xếp hàng' },
+  scheduled: { color: 'blue', label: 'Đã đặt lịch AI' },
   running: { color: 'processing', label: 'Đang chạy' },
+  paused: { color: 'gold', label: 'Đã tạm dừng' },
+  pause_requested: { color: 'orange', label: 'Đang chờ dừng an toàn' },
   waiting_for_user: { color: 'gold', label: 'Chờ chạy thủ công' },
   completed: { color: 'success', label: 'Hoàn thành (Đã kiểm)' },
   partially_completed: { color: 'warning', label: 'Hoàn thành một phần' },

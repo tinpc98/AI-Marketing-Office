@@ -30,9 +30,12 @@ import {
   SendOutlined,
   SyncOutlined,
   FileTextOutlined,
-  PaperClipOutlined
+  PaperClipOutlined,
+  PauseCircleOutlined
 } from '@ant-design/icons';
 import dayjs from 'dayjs';
+import utc from 'dayjs/plugin/utc';
+import timezone from 'dayjs/plugin/timezone';
 import { api } from '../api/client';
 import type {
   ChatDispatchMessage,
@@ -41,9 +44,14 @@ import type {
   FanpageConfig,
   MediaItem,
   ProviderHealth,
+  PostRecord,
   TopicItem
 } from '../types';
 import { JobStatusTag } from '../components/StatusTag';
+
+dayjs.extend(utc);
+dayjs.extend(timezone);
+const vietnamNow = () => dayjs().tz('Asia/Ho_Chi_Minh');
 
 interface ChatDispatchPageProps {
   refreshSignal: number;
@@ -61,6 +69,7 @@ const SAMPLE_REQUESTS = [
 export const ChatDispatchPage: React.FC<ChatDispatchPageProps> = ({ refreshSignal, onDataChanged }) => {
   const [providers, setProviders] = useState<ProviderHealth[]>([]);
   const [jobs, setJobs] = useState<ExecutionJob[]>([]);
+  const [posts, setPosts] = useState<PostRecord[]>([]);
   const [history, setHistory] = useState<ChatDispatchMessage[]>([]);
   const [fanpages, setFanpages] = useState<FanpageConfig[]>([]);
   const [topics, setTopics] = useState<TopicItem[]>([]);
@@ -68,6 +77,7 @@ export const ChatDispatchPage: React.FC<ChatDispatchPageProps> = ({ refreshSigna
   const [media, setMedia] = useState<MediaItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [scheduledFor, setScheduledFor] = useState<dayjs.Dayjs | null>(vietnamNow().add(10, 'minute'));
 
   const [previewData, setPreviewData] = useState<{ task_id: string; prompt: string; job: ExecutionJob } | null>(null);
   const [logJob, setLogJob] = useState<ExecutionJob | null>(null);
@@ -75,17 +85,25 @@ export const ChatDispatchPage: React.FC<ChatDispatchPageProps> = ({ refreshSigna
 
   const loadAll = useCallback(async () => {
     try {
-      const [pRes, jRes, hRes, fpRes, tRes, categoryRes, mRes] = await Promise.all([
+      const [pRes, jRes, hRes, fpRes, tRes, categoryRes, mRes, postRes] = await Promise.all([
         api.getProviders(),
         api.getJobs(),
         api.getChatHistory(),
         api.getFanpages(),
         api.getTopics(),
         api.getContentCategories(),
-        api.getMedia()
+        api.getMedia(),
+        api.getPosts()
       ]);
       setProviders(pRes.providers);
+      if (!form.isFieldTouched('provider_id')) {
+        const codex = pRes.providers.find((provider) => provider.provider_id === 'codex_cli' && provider.ready);
+        const manual = pRes.providers.find((provider) => provider.provider_id === 'manual_antigravity');
+        const fallback = pRes.providers.find((provider) => provider.ready) ?? pRes.providers[0];
+        form.setFieldValue('provider_id', codex?.provider_id ?? manual?.provider_id ?? fallback?.provider_id);
+      }
       setJobs(jRes.jobs);
+      setPosts(postRes.posts);
       setHistory(hRes.messages);
       setFanpages(fpRes.fanpages.filter((f) => f.status !== 'inactive'));
       setTopics(tRes.topics);
@@ -96,7 +114,7 @@ export const ChatDispatchPage: React.FC<ChatDispatchPageProps> = ({ refreshSigna
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [form]);
 
   useEffect(() => {
     void loadAll();
@@ -153,6 +171,7 @@ export const ChatDispatchPage: React.FC<ChatDispatchPageProps> = ({ refreshSigna
           ? `Đã khởi chạy hàng đợi cho ${res.job.job_id}`
           : `Đã tạo kế hoạch ${res.task.task_id}. Hãy xem trước Prompt và xác nhận chạy.`
       );
+      setScheduledFor(vietnamNow().add(10, 'minute'));
       setPreviewData({ task_id: res.task.task_id, prompt: res.task.prompt_text, job: res.job });
       await loadAll();
       onDataChanged();
@@ -167,7 +186,7 @@ export const ChatDispatchPage: React.FC<ChatDispatchPageProps> = ({ refreshSigna
     try {
       await navigator.clipboard.writeText(promptText);
       if (taskId) await api.markTaskPromptCopied(taskId);
-      message.success('Đã sao chép Prompt Antigravity.');
+      message.success('Đã sao chép Prompt.');
       await loadAll();
     } catch {
       message.warning('Không truy cập được clipboard tự động.');
@@ -194,6 +213,37 @@ export const ChatDispatchPage: React.FC<ChatDispatchPageProps> = ({ refreshSigna
     }
   };
 
+  const handleScheduleJob = async (jobId: string) => {
+    if (!scheduledFor) {
+      message.error('Chọn thời điểm chạy theo giờ Việt Nam.');
+      return;
+    }
+    try {
+      const value = scheduledFor.tz('Asia/Ho_Chi_Minh').format('YYYY-MM-DDTHH:mm:ssZ');
+      const { job } = await api.scheduleJob(jobId, value);
+      message.success(`Đã lưu lịch chạy AI một lần: ${new Date(job.scheduled_for ?? value).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}. Facebook không được gọi.`);
+      setPreviewData(null);
+      await loadAll();
+      onDataChanged();
+    } catch (err) { message.error(err instanceof Error ? err.message : 'Không đặt lịch chạy AI được'); }
+  };
+
+  const handlePauseJob = async (jobId: string) => {
+    try {
+      await api.pauseJob(jobId);
+      message.info('Đã yêu cầu tạm dừng; tác vụ sẽ dừng an toàn sau bước Agent đang chạy.');
+      await loadAll();
+    } catch (err) { message.error(err instanceof Error ? err.message : 'Không tạm dừng được tác vụ'); }
+  };
+
+  const handleResumeJob = async (jobId: string) => {
+    try {
+      await api.resumeJob(jobId);
+      message.success('Đã tiếp tục nhiệm vụ.');
+      await loadAll();
+    } catch (err) { message.error(err instanceof Error ? err.message : 'Không tiếp tục được tác vụ'); }
+  };
+
   const handleRetryJob = async (jobId: string) => {
     try {
       await api.retryJob(jobId);
@@ -215,6 +265,9 @@ export const ChatDispatchPage: React.FC<ChatDispatchPageProps> = ({ refreshSigna
     }
   };
 
+  const logRunPosts = logJob ? posts.filter((post) => post.run_id === logJob.run_id) : [];
+  const logRunMedia = logJob ? media.filter((item) => item.run_id === logJob.run_id) : [];
+
   if (loading) {
     return (
       <Card>
@@ -229,7 +282,7 @@ export const ChatDispatchPage: React.FC<ChatDispatchPageProps> = ({ refreshSigna
         type="info"
         showIcon
         message="Giao việc cho Trưởng phòng Marketing (Minh) — Không dùng API AI trả phí, không phản hồi AI giả"
-        description="Hệ thống hỗ trợ chọn Provider Manual Antigravity (xuất Brief & Prompt thủ công) hoặc Codex CLI (sử dụng đăng nhập ChatGPT trên máy, chỉ chạy khi bạn bấm xác nhận). Mỗi thời điểm hàng đợi chỉ chạy tối đa 1 tác vụ."
+        description="Codex CLI được chọn mặc định khi đã sẵn sàng và chỉ chạy sau khi bạn bấm xác nhận. Nếu chưa sẵn sàng, có thể dùng chế độ Prompt thủ công. Mỗi thời điểm hàng đợi chạy tối đa 1 tác vụ."
       />
 
       <Row gutter={[16, 16]}>
@@ -280,7 +333,7 @@ export const ChatDispatchPage: React.FC<ChatDispatchPageProps> = ({ refreshSigna
                 post_count: 3,
                 topics: ['football'],
                 formats: ['caption', 'poster'],
-                provider_id: 'manual_antigravity',
+                provider_id: 'codex_cli',
                 date_range: [dayjs().add(1, 'day'), dayjs().add(3, 'day')]
               }}
             >
@@ -486,7 +539,15 @@ export const ChatDispatchPage: React.FC<ChatDispatchPageProps> = ({ refreshSigna
                       </Button>
                     </Popconfirm>
                   )}
-                  {['queued', 'running', 'waiting_for_user'].includes(j.status) && (
+                  {['queued', 'running'].includes(j.status) && (
+                    <Popconfirm title="Tạm dừng an toàn sau bước Agent hiện tại?" onConfirm={() => handlePauseJob(j.job_id)}>
+                      <Button size="small" icon={<PauseCircleOutlined />}>Tạm dừng</Button>
+                    </Popconfirm>
+                  )}
+                  {(j.status === 'paused' || (j.status === 'running' && j.pause_requested)) && (
+                    <Button size="small" type="primary" ghost icon={<PlayCircleOutlined />} onClick={() => handleResumeJob(j.job_id)}>Tiếp tục</Button>
+                  )}
+                  {['queued', 'scheduled', 'running', 'paused', 'waiting_for_user'].includes(j.status) && (
                     <Popconfirm title="Hủy tác vụ này?" onConfirm={() => handleCancelJob(j.job_id)}>
                       <Button size="small" danger icon={<CloseCircleOutlined />}>
                         Hủy
@@ -527,6 +588,14 @@ export const ChatDispatchPage: React.FC<ChatDispatchPageProps> = ({ refreshSigna
               Xác nhận đưa vào hàng đợi
             </Button>
           ),
+          previewData && previewData.job.status === 'pending' && (
+            <Button
+              key="schedule"
+              onClick={() => handleScheduleJob(previewData.job.job_id)}
+            >
+              Đặt lịch chạy AI
+            </Button>
+          ),
           previewData && (
             <Button key="copy" icon={<CopyOutlined />} onClick={() => handleCopyPrompt(previewData.prompt, previewData.task_id)}>
               Sao chép Prompt
@@ -537,7 +606,19 @@ export const ChatDispatchPage: React.FC<ChatDispatchPageProps> = ({ refreshSigna
           </Button>
         ]}
       >
-        {previewData && <Input.TextArea rows={14} readOnly value={previewData.prompt} className="font-mono text-xs" />}
+        {previewData && <Space direction="vertical" className="w-full" size="middle">
+          <Alert type="warning" showIcon message="Xác nhận sử dụng hạn mức ChatGPT" description="Chạy ngay hoặc đặt lịch đều gọi Codex CLI khi bắt đầu. Chỉ chọn khi bạn muốn chạy nhiệm vụ; không dùng OpenAI API tính phí và không đăng Facebook." />
+          <Space wrap>
+            <Typography.Text strong>Thời điểm chạy một lần (Asia/Ho_Chi_Minh):</Typography.Text>
+            <DatePicker
+              showTime={{ format: 'HH:mm' }}
+              format="DD/MM/YYYY HH:mm"
+              value={scheduledFor}
+              onChange={(value) => setScheduledFor(value ? dayjs.tz(value.format('YYYY-MM-DD HH:mm:ss'), 'Asia/Ho_Chi_Minh') : null)}
+            />
+          </Space>
+          <Input.TextArea rows={14} readOnly value={previewData.prompt} className="font-mono text-xs" />
+        </Space>}
       </Modal>
 
       <Drawer
@@ -549,6 +630,63 @@ export const ChatDispatchPage: React.FC<ChatDispatchPageProps> = ({ refreshSigna
         {logJob && (
           <div className="space-y-3">
             <Alert type="info" message={`Trạng thái hiện tại: ${logJob.status}`} description={logJob.error || undefined} />
+            {logJob.scheduled_for && <Alert
+              type="info"
+              showIcon
+              message={`Lịch chạy nhiệm vụ AI: ${new Date(logJob.scheduled_for).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}`}
+              description="Đây là lịch chạy một lần của nhiệm vụ AI; không phải lịch đăng Facebook."
+            />}
+            {logJob.brief_markdown && <div>
+              <Typography.Title level={5}>Kế hoạch nhiệm vụ</Typography.Title>
+              <Typography.Paragraph className="rounded bg-slate-50 p-3 text-xs" style={{ whiteSpace: 'pre-wrap', maxHeight: 220, overflow: 'auto' }}>
+                {logJob.brief_markdown}
+              </Typography.Paragraph>
+            </div>}
+            {logJob.revision_request && <Alert
+              type="warning"
+              showIcon
+              message="Nội dung An yêu cầu chỉnh sửa"
+              description={<Typography.Paragraph className="mb-0" style={{ whiteSpace: 'pre-wrap' }}>{logJob.revision_request}</Typography.Paragraph>}
+            />}
+            {logJob.agent_steps?.length ? <div>
+              <Typography.Title level={5}>Tiến độ từng nhân viên</Typography.Title>
+              <Table
+                rowKey="step_id"
+                size="small"
+                pagination={false}
+                dataSource={logJob.agent_steps}
+                columns={[
+                  { title: 'Nhân viên', dataIndex: 'staff', width: 185 },
+                  { title: 'Trạng thái', dataIndex: 'status', width: 105, render: (value) => <Tag color={value === 'completed' ? 'green' : value === 'failed' ? 'red' : value === 'skipped' ? 'default' : 'blue'}>{value}</Tag> },
+                  { title: 'Đầu vào / kết quả', render: (_, step) => <div className="text-xs"><div>{step.summary}</div>{step.output_files.length > 0 && <Typography.Text type="secondary">Tệp: {step.output_files.join(', ')}</Typography.Text>}</div> }
+                ]}
+              />
+            </div> : null}
+            <div>
+              <Typography.Title level={5}>Content trong Kho Content</Typography.Title>
+              {logRunPosts.length === 0
+                ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Chưa có bài đồng bộ cho run này. Sau khi job hoàn tất, dùng ‘Đồng bộ kết quả V1’ để nạp bài vào Kho Content." />
+                : <div className="space-y-2">{logRunPosts.map((post) => <Card size="small" key={post.uid}>
+                    <Space wrap className="mb-2"><Tag color="blue">{post.page_name}</Tag><Tag>{post.v2_status}</Tag>
+                      <Typography.Text type="secondary">Thời gian nội bộ: {new Date(post.scheduled_at ?? post.original_proposed_at).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' })}</Typography.Text>
+                    </Space>
+                    <Typography.Paragraph className="mb-0" style={{ whiteSpace: 'pre-wrap' }}>{post.effective_caption}</Typography.Paragraph>
+                  </Card>)}</div>}
+            </div>
+            <div>
+              <Typography.Title level={5}>Media trong Kho Media</Typography.Title>
+              {logRunMedia.length === 0
+                ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Run này chưa có ảnh hoặc kịch bản media được đồng bộ." />
+                : <div className="space-y-2">{logRunMedia.map((item) => <Card size="small" key={item.id}>
+                    <Space align="start">
+                      {['png', 'jpg', 'jpeg', 'webp'].includes(item.format_type.toLowerCase()) && <img src={api.getMediaFileUrl(item.id)} alt={item.title} className="h-16 w-16 rounded object-cover" />}
+                      <div><Typography.Text strong>{item.title}</Typography.Text><br />
+                        <Typography.Text type="secondary">{item.format_type.toUpperCase()} · {item.source_attribution}</Typography.Text><br />
+                        <Button type="link" size="small" href={api.getMediaFileUrl(item.id, true)} download>Tải tệp</Button>
+                      </div>
+                    </Space>
+                  </Card>)}</div>}
+            </div>
             {(logJob.logs ?? []).length === 0 ? (
               <Empty description="Chưa có dòng nhật ký thực thi nào cho job này." />
             ) : (

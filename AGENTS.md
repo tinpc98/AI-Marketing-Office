@@ -13,3 +13,8 @@
 - Mã chủ đề chuẩn nằm trong `knowledge/topics.json` và chỉ dùng các mã hiện có (`football`, `fpt-internet`, `technology`). Danh mục nội dung chi tiết có thể quản lý trong `knowledge/content-categories.json`; không dùng danh mục đó để thay mã chủ đề.
 - Lịch V2 chỉ là lịch nội bộ. Không có Meta OAuth/Graph API hay worker xuất bản tự động trong trạng thái hiện tại; không được báo đã đăng thành công.
 - Trạng thái triển khai phần mềm và giới hạn tính năng phải được cập nhật trong `docs/MASTER-IMPLEMENTATION-STATUS.md`; giữ các trạng thái `TODO`, `IN_PROGRESS`, `PASS`, `PARTIAL`, `BLOCKED` tách bạch.
+
+## Cross-agent handoff (Codex and Antigravity)
+- At the start of a FIX, read `HANDOVER.md`, this file, and relevant FIX reports; compare every claim with current source, Git status, and runtime before continuing. Do not repeat completed work or edit conflicting files while another agent is active.
+- Create or append a checkpoint to root `HANDOVER.md` after analysis/planning, each major implementation milestone, every test stage, any blocker, pause, and completion. Preserve prior handover history. Record current FIX, local time with timezone, active agent, status (`NOT_STARTED`, `IN_PROGRESS`, `BLOCKED`, `COMPLETED`), scope, completed/current/remaining work, files changed, decisions, test/build results, issues, Git branch/dirty state, active processes/ports, user constraints, and exact next steps.
+- Never record API keys, tokens, passwords, cookies, or `.env` contents. Do not commit, push, delete user data, or claim unverified completion. Do not allow concurrent agents to edit overlapping files.

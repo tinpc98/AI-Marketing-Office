@@ -1,5 +1,7 @@
 # Cài AI Marketing Office 3.0.2 trên Ubuntu 24.04 LTS
 
+> **Tài liệu lịch sử:** Nội dung dưới đây chỉ áp dụng cho gói Linux 3.0.2 cũ. Release 3.0.3 tập trung Windows; không có Ubuntu package build/test/acceptance trong đợt này.
+
 Dùng gói **3.0.2 amd64** cho Ubuntu Desktop. Tệp 3.0.0 trong lần bàn giao trước đã bị thay đổi sau khi đóng gói và được chuyển vào `release/quarantine/`. Không mở hoặc lưu lại tệp DEB dưới dạng văn bản. Khi chuyển sang máy khác, sao chép cả tệp DEB và tệp `.deb.sha256` đi kèm rồi kiểm tra tại máy đích.
 
 ## Cài mới hoặc nâng cấp từ 3.0.1

@@ -1,0 +1,16 @@
+{
+  "run_id": "run-20261210-v1",
+  "generated_at": "2026-12-10T22:00:00+07:00",
+  "sources": [
+    {
+      "id": "src-20261210-01",
+      "title": "Nguồn fixture cho bài tin bóng đá",
+      "url": "https://example.com/test-only-football-source",
+      "publisher": "Test Fixture",
+      "published_at": "2026-12-10T17:00:00+07:00",
+      "accessed_at": "2026-12-10T22:00:00+07:00",
+      "verified": true,
+      "summary": "Fixture cục bộ chỉ dùng để kiểm tra luồng đồng bộ và checklist."
+    }
+  ]
+}
